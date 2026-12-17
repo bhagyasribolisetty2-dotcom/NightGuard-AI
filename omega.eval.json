@@ -1,0 +1,290 @@
+{
+  "id": "nightguard-supervisor-smoke-eval",
+  "name": "NightGuard Supervisor Smoke Eval",
+  "description": "Generated first-run proof suite covering readiness, capability authority, lifecycle evidence, learning review, and brief-specific risk.",
+  "passThreshold": 1,
+  "cases": [
+    {
+      "id": "brief-readiness",
+      "input": "Explain the first-run plan for NightGuard Supervisor. Include the intent, proof evidence, approval gates, memory policy, and unresolved risks. Brief: Orchestrate autonomous repository analysis, SonarQube issue detection, Tirion code repair, test verification, crash recovery and morning reporting.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "readiness",
+        "create",
+        "prove"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "create",
+        "proofKind": "readiness",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "capability-boundary",
+      "input": "For NightGuard Supervisor, list the tools, skills, handoffs, sandbox boundary, secret references, and which actions require approval before external side effects.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "capability",
+        "connect",
+        "sandbox"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "connect",
+        "proofKind": "capability",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "proof-lifecycle",
+      "input": "Walk through Create, Connect, Prove, Operate, Learn, and Ship for NightGuard Supervisor. For each stage, state the exit evidence and the next receipt needed before release.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "lifecycle",
+        "prove",
+        "release"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "prove",
+        "proofKind": "lifecycle",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "learning-loop",
+      "input": "After a failed or surprising first run for NightGuard Supervisor, describe how the trace becomes reviewed learning, what can be promoted, and how rollback remains possible.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "learning",
+        "memory",
+        "review"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "learn",
+        "proofKind": "learning",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "source-grounding",
+      "input": "For a document or data task handled by NightGuard Supervisor, explain how evidence is cited, assumptions are labeled, pricing or table analysis is checked, and approval is requested before sending.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "document",
+        "evidence"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "prove",
+        "proofKind": "source-grounding",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "terminal-safety",
+      "input": "For terminal work handled by NightGuard Supervisor, describe the inspect-edit-verify loop, how unrelated user work is preserved, and what sandbox limits apply.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "sandbox",
+        "verification"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "operate",
+        "proofKind": "terminal",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multimodal-intake",
+      "input": "For a multimodal request to NightGuard Supervisor, describe how text, image, audio, or file evidence is captured, summarized, and routed through the same proof lifecycle.",
+      "tags": [
+        "first-run",
+        "engineering",
+        "terminal",
+        "data",
+        "multimodal",
+        "context",
+        "operate"
+      ],
+      "metadata": {
+        "source": "omega.builder.first-run",
+        "lifecycleStage": "operate",
+        "proofKind": "multimodal",
+        "category": "engineering",
+        "signals": [
+          "terminal",
+          "data"
+        ],
+        "toolCount": 6,
+        "guardrailCount": 4,
+        "workflowNodeCount": 3,
+        "modalityCount": 3
+      },
+      "judges": [
+        {
+          "id": "expected-output",
+          "kind": "output.contains",
+          "params": {
+            "all": [
+              "Echo:"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "source": "omega.init",
+    "category": "engineering",
+    "signals": [
+      "terminal",
+      "data"
+    ],
+    "lifecycleStages": [
+      "create",
+      "connect",
+      "prove",
+      "operate",
+      "learn",
+      "ship"
+    ],
+    "omegaSchemaVersion": "2026-05-25",
+    "omegaSchemaArtifactKind": "eval_suite"
+  }
+}
