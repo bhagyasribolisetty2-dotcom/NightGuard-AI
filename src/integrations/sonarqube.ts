@@ -1,4 +1,5 @@
 import type {
+  AnalysisTarget,
   SonarIssue,
   SonarIssueResponse,
   QualityGateResponse
@@ -17,6 +18,20 @@ export class SonarQubeClient {
     if (!this.token || !this.project || !this.organization) {
       throw new Error("Missing SonarQube environment variables");
     }
+  }
+
+  private targetParams(
+    target: AnalysisTarget
+  ): Record<string, string> {
+    if (target.kind === "pullRequest") {
+      return { pullRequest: target.id };
+    }
+
+    if (target.kind === "branch") {
+      return { branch: target.name };
+    }
+
+    return {};
   }
 
   private async request<T>(
@@ -45,7 +60,9 @@ export class SonarQubeClient {
     return await response.json() as T;
   }
 
-  async getIssues(): Promise<SonarIssue[]> {
+  async getIssues(
+    target: AnalysisTarget = { kind: "default" }
+  ): Promise<SonarIssue[]> {
     const issues: SonarIssue[] = [];
 
     for (let page = 1; page <= 20; page++) {
@@ -56,7 +73,8 @@ export class SonarQubeClient {
           organization: this.organization,
           resolved: "false",
           ps: "100",
-          p: String(page)
+          p: String(page),
+          ...this.targetParams(target)
         }
       );
 
@@ -74,10 +92,15 @@ export class SonarQubeClient {
     throw new Error("Issue retrieval exceeded pagination limit");
   }
 
-  async getQualityGate(): Promise<QualityGateResponse> {
+  async getQualityGate(
+    target: AnalysisTarget = { kind: "default" }
+  ): Promise<QualityGateResponse> {
     return this.request<QualityGateResponse>(
       "/api/qualitygates/project_status",
-      { projectKey: this.project }
+      {
+        projectKey: this.project,
+        ...this.targetParams(target)
+      }
     );
   }
 }
