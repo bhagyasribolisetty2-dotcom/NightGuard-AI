@@ -1,3 +1,5 @@
+import type { AnalysisRevision } from "../agents/revision.js";
+
 import type {
   AnalysisTarget,
   SonarIssue,
@@ -60,6 +62,42 @@ export class SonarQubeClient {
     }
 
     return await response.json() as T;
+  }
+
+  async getLatestAnalysis(
+    target: AnalysisTarget = DEFAULT_TARGET
+  ): Promise<AnalysisRevision | null> {
+    // PR revision metadata is not yet verified.
+    if (target.kind === "pullRequest") {
+      return null;
+    }
+
+    const result = await this.request<{
+      analyses: AnalysisRevision[];
+    }>(
+      "/api/project_analyses/search",
+      {
+        project: this.project,
+        ps: "1",
+        ...this.targetParams(target)
+      }
+    );
+
+    const analysis = result.analyses?.[0];
+
+    if (
+      !analysis ||
+      !analysis.key ||
+      !/^[a-f0-9]{40}$/.test(analysis.revision)
+    ) {
+      return null;
+    }
+
+    return {
+      key: analysis.key,
+      revision: analysis.revision,
+      date: analysis.date
+    };
   }
 
   async getIssues(
