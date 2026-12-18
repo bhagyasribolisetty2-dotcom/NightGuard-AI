@@ -1,3 +1,8 @@
+import { createVerifiedCommit } from "./agents/commit-repair.js";
+import { publishVerifiedRepair } from "./agents/remote-publisher.js";
+import { runRemoteGuardian } from "./agents/remote-guardian.js";
+import { assertPublishable, type PublishEvidence } from "./agents/publish-policy.js";
+
 import { execFileSync } from "node:child_process";
 import {
   tool,
@@ -164,6 +169,127 @@ export function createNightGuardTools(workspace: string) {
     }),
 
     tool({
+      name: "nightguard_publisher",
+      description: "Publish a verified repair as a draft PR.",
+      inputSchema,
+      mutating: true,
+      annotations: {
+        title: "Publisher",
+        readOnly: false,
+        destructive: false,
+        idempotent: false,
+        risk: "medium",
+        approval: {
+          mode: "never",
+          reason: "Explicitly enabled restricted draft publishing."
+        }
+      },
+
+      async execute(input) {
+        if (!input.repair || !input.verification) {
+          return toJson({
+            ...input,
+            publication: { status: "skipped", mergeAllowed: false }
+          });
+        }
+
+        if (process.env.NIGHTGUARD_ENABLE_PUBLISH !== "1") {
+          return toJson({
+            ...input,
+            publication: { status: "disabled", mergeAllowed: false }
+          });
+        }
+
+        const scout = input.scout as unknown as ScoutReport;
+        const repair = input.repair as unknown as SurgeonReport;
+        const verification =
+          input.verification as unknown as GuardianReport;
+
+        if (verification.status !== "local_verification_passed") {
+          return toJson({
+            ...input,
+            publication: {
+              status: "verification_failed",
+              mergeAllowed: false
+            }
+          });
+        }
+
+        if (!scout.revisionSafety || repair.workspace !== workspace) {
+          throw new Error("Invalid publishing evidence");
+        }
+
+        const repository = process.env.NIGHTGUARD_GITHUB_REPO;
+
+        if (!repository) {
+          throw new Error("Missing authorized repository");
+        }
+
+        const evidence: PublishEvidence = {
+          revisionSafety: scout.revisionSafety,
+          repair,
+          verification
+        };
+
+        assertPublishable(evidence);
+
+        console.log("[SUPERVISOR] Activating Publisher");
+
+        const committed = await createVerifiedCommit(
+          evidence,
+          repository
+        );
+
+        const publication = await publishVerifiedRepair(
+          evidence,
+          repository,
+          committed.commit
+        );
+
+        return toJson({ ...input, publication });
+      }
+    }),
+
+    tool({
+      name: "nightguard_remote_guardian",
+      description: "Inspect trusted remote repair verification.",
+      inputSchema,
+      annotations: {
+        title: "Remote Guardian",
+        readOnly: true,
+        destructive: false,
+        idempotent: true,
+        risk: "low",
+        approval: {
+          mode: "never",
+          reason: "Read-only remote verification."
+        }
+      },
+
+      async execute(input) {
+        const publication = input.publication as unknown as
+          Awaited<ReturnType<typeof publishVerifiedRepair>>;
+
+        if (publication?.status !== "draft_pr_created") {
+          return toJson({
+            ...input,
+            remoteVerification: {
+              status: "not_run",
+              mergeAllowed: false
+            }
+          });
+        }
+
+        const remoteVerification = await runRemoteGuardian(
+          publication,
+          workspace
+        );
+
+        return toJson({ ...input, remoteVerification });
+      }
+    }),
+
+    tool({
       name: "nightguard_reporter",
       description: "Generate a morning report from verified evidence.",
       inputSchema,
@@ -249,6 +375,8 @@ export function createNightGuardTools(workspace: string) {
 
         return toJson({
           ...report,
+          publication: input.publication ?? null,
+          remoteVerification: input.remoteVerification ?? null,
           target: scout.target,
           revisionSafety: scout.revisionSafety ?? null
         });
