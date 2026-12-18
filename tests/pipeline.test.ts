@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 
 const project = process.cwd();
 
+for (const extended of [false, true]) {
 for (const scenario of [
   "repair",
   "clean",
@@ -22,7 +23,7 @@ for (const scenario of [
   "review",
   "mismatch"
 ] as const) {
-test(`Supervisor handles ${scenario} pipeline`, (t) => {
+test(`Supervisor handles ${scenario} pipeline (${extended ? "extended" : "standard"})`, (t) => {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "nightguard-pipeline-"))
   );
@@ -233,6 +234,11 @@ globalThis.fetch = async (input) => {
     NIGHTGUARD_TARGET_BRANCH: "main"
   };
 
+  (env as NodeJS.ProcessEnv).NIGHTGUARD_EXTENDED_WORKFLOW =
+    extended ? "1" : "0";
+
+  delete (env as NodeJS.ProcessEnv).NIGHTGUARD_ENABLE_PUBLISH;
+
   delete (env as NodeJS.ProcessEnv).NIGHTGUARD_RESUME_ID;
   delete (env as NodeJS.ProcessEnv).NIGHTGUARD_TARGET_PR;
 
@@ -285,6 +291,11 @@ globalThis.fetch = async (input) => {
   );
 
   assert.equal(report.status, "succeeded");
+
+  if (extended) {
+    assert.ok(report.checkpoints.length >= 9);
+  }
+
 
   assert.equal(report.output.revisionSafety.verified, true);
   assert.equal(
@@ -356,4 +367,5 @@ globalThis.fetch = async (input) => {
     /const DEFAULT/
   );
 });
+}
 }

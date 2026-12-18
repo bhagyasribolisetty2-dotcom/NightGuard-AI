@@ -181,3 +181,84 @@ test("GitHub rejects invalid pull request numbers", async () => {
     /Invalid pull request number/
   );
 });
+
+test("GitHub retrieves workflow runs for exact revision", async () => {
+  const response = {
+    total_count: 1,
+    workflow_runs: [{ head_sha: revision }]
+  };
+
+  const execute: CommandExecutor = async (command, args) => {
+    assert.equal(command, "/usr/bin/gh");
+    assert.deepEqual(args, [
+      "api", "--method", "GET",
+      `repos/${repository}/actions/workflows/build.yml/runs?event=pull_request&head_sha=${revision}&per_page=100`
+    ]);
+
+    return { stdout: JSON.stringify(response) };
+  };
+
+  const github = new GitHubClient(
+    repository, process.cwd(), execute
+  );
+
+  assert.deepEqual(
+    await github.getVerificationRuns(revision),
+    response
+  );
+});
+
+test("GitHub retrieves commit checks for exact revision", async () => {
+  const response = {
+    total_count: 0,
+    check_runs: []
+  };
+
+  const execute: CommandExecutor = async (command, args) => {
+    assert.equal(command, "/usr/bin/gh");
+    assert.deepEqual(args, [
+      "api", "--method", "GET",
+      `repos/${repository}/commits/${revision}/check-runs?filter=latest&per_page=100`
+    ]);
+
+    return { stdout: JSON.stringify(response) };
+  };
+
+  const github = new GitHubClient(
+    repository, process.cwd(), execute
+  );
+
+  assert.deepEqual(
+    await github.getCommitChecks(revision),
+    response
+  );
+});
+
+test("GitHub rejects invalid workflow revision", async () => {
+  await assert.rejects(
+    client({}).getVerificationRuns("invalid"),
+    /Invalid workflow revision/
+  );
+});
+
+test("GitHub rejects invalid check revision", async () => {
+  await assert.rejects(
+    client({}).getCommitChecks("invalid"),
+    /Invalid check revision/
+  );
+});
+
+test("GitHub propagates workflow API failures", async () => {
+  const execute: CommandExecutor = async () => {
+    throw new Error("Controlled API failure");
+  };
+
+  const github = new GitHubClient(
+    repository, process.cwd(), execute
+  );
+
+  await assert.rejects(
+    github.getVerificationRuns(revision),
+    /Controlled API failure/
+  );
+});
