@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   tool,
   jsonObjectSchema,
@@ -8,8 +9,16 @@ import { runScout } from "./agents/scout.js";
 import { runSurgeon } from "./agents/surgeon.js";
 import { runGuardian } from "./agents/guardian.js";
 import { runReporter } from "./agents/reporter.js";
+import { decideNextAction } from "./agents/decision.js";
 
-type ScoutReport = Awaited<ReturnType<typeof runScout>>;
+type ScoutReport = Awaited<ReturnType<typeof runScout>> & {
+  revisionSafety?: {
+    verified: boolean;
+    reason: string;
+    analysisId?: string;
+    revision?: string;
+  };
+};
 type SurgeonReport = Awaited<ReturnType<typeof runSurgeon>>;
 type GuardianReport = Awaited<ReturnType<typeof runGuardian>>;
 
@@ -50,17 +59,49 @@ export function createNightGuardTools(workspace: string) {
           throw new Error("Missing Scout evidence");
         }
 
-        const task = scout.repairTasks.find(
-          item =>
-            item.category === "code" &&
-            item.rule === "typescript:S7737" &&
-            item.file &&
-            Number.isInteger(item.line)
-        );
+        const decision = decideNextAction(scout);
 
-        if (!task || !task.file || !task.rule || !task.line) {
-          throw new Error("No supported repair task found");
+        if (decision.action === "skip") {
+          console.log("[SURGEON] Skipped:", decision.reason);
+
+          return toJson({ scout, decision });
         }
+
+        const task = decision.task;
+
+        if (!task.file || !task.rule || !task.line) {
+          throw new Error("Invalid supported repair task");
+        }
+
+        const safety = scout.revisionSafety;
+
+        if (!safety?.verified || !safety.revision) {
+          throw new Error("Repair blocked: missing verified revision");
+        }
+
+        const currentRevision = execFileSync(
+          "/usr/bin/git",
+          ["rev-parse", "HEAD"],
+          {
+            cwd: workspace,
+            encoding: "utf8",
+            timeout: 15000,
+            env: {
+              PATH: "/usr/bin:/bin",
+              LANG: "C",
+              LC_ALL: "C",
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: "/dev/null",
+              GIT_TERMINAL_PROMPT: "0"
+            }
+          }
+        ).trim();
+
+        if (currentRevision !== safety.revision) {
+          throw new Error("Repair blocked: workspace revision changed");
+        }
+
+        console.log("[SAFETY] Pre-repair revision verified");
 
         const repair = await runSurgeon(workspace, {
           id: task.id,
@@ -97,6 +138,16 @@ export function createNightGuardTools(workspace: string) {
 
         const scout = input.scout as unknown as ScoutReport;
         const repair = input.repair as unknown as SurgeonReport;
+
+        if (!repair && scout && Array.isArray(scout.repairTasks)) {
+          const decision = decideNextAction(scout);
+
+          if (decision.action === "skip") {
+            console.log("[GUARDIAN] Skipped: no repair generated");
+
+            return toJson({ scout, decision });
+          }
+        }
 
         if (!scout || !repair || repair.workspace !== workspace) {
           throw new Error("Invalid repair evidence");
@@ -137,6 +188,55 @@ export function createNightGuardTools(workspace: string) {
         const verification =
           input.verification as unknown as GuardianReport;
 
+        if (
+          scout &&
+          !repair &&
+          !verification &&
+          Array.isArray(scout.repairTasks)
+        ) {
+          const decision = decideNextAction(scout);
+
+          if (decision.action === "skip") {
+            return toJson({
+              agent: "Reporter",
+              version: "1.1",
+              generatedAt: new Date().toISOString(),
+              status: decision.status,
+              target: scout.target,
+              revisionSafety: scout.revisionSafety ?? null,
+              overview: {
+                detectedIssues: scout.totalIssues,
+                plannedTasks: scout.repairTasks.length,
+                repairsGenerated: 0,
+                locallyVerified: 0,
+                mergedRepairs: 0
+              },
+              scout: {
+                originalQualityGate: scout.qualityGate,
+                analysisAvailable: scout.analysisAvailable,
+                failedConditions: scout.failedConditions,
+                repairTasks: scout.repairTasks
+              },
+              repair: null,
+              verification: {
+                localStatus: "not_run",
+                checks: [],
+                sonarStatus: scout.qualityGate
+              },
+              safety: {
+                deniedToolCalls: 0,
+                toolCalls: 0,
+                humanApproval: "not_requested",
+                mergeAllowed: false
+              },
+              cost: {
+                estimatedTirionUsd: 0
+              },
+              nextAction: decision.reason
+            });
+          }
+        }
+
         if (!scout || !repair || !verification) {
           throw new Error("Incomplete workflow evidence");
         }
@@ -147,7 +247,11 @@ export function createNightGuardTools(workspace: string) {
           verification
         );
 
-        return toJson(report);
+        return toJson({
+          ...report,
+          target: scout.target,
+          revisionSafety: scout.revisionSafety ?? null
+        });
       }
     })
   ];

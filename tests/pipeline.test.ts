@@ -15,7 +15,14 @@ import { join, resolve } from "node:path";
 
 const project = process.cwd();
 
-test("Supervisor completes the full controlled repair pipeline", (t) => {
+for (const scenario of [
+  "repair",
+  "clean",
+  "unavailable",
+  "review",
+  "mismatch"
+] as const) {
+test(`Supervisor handles ${scenario} pipeline`, (t) => {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "nightguard-pipeline-"))
   );
@@ -130,6 +137,51 @@ globalThis.fetch = async (input) => {
 
   assert.equal(url.hostname, "sonarcloud.io");
 
+  const scenario = "${scenario}";
+
+  if (url.pathname === "/api/project_analyses/search") {
+    return Response.json({
+      analyses: [{
+        key: "controlled-analysis",
+        revision: scenario === "mismatch"
+          ? "0".repeat(40)
+          : "${originalHead.trim()}",
+        date: "2026-12-18T17:04:15Z"
+      }]
+    });
+  }
+
+
+  if (scenario !== "repair" && scenario !== "mismatch") {
+    if (url.pathname === "/api/issues/search") {
+      return Response.json({
+        total: 0,
+        paging: {
+          pageIndex: 1,
+          pageSize: 100,
+          total: 0
+        },
+        issues: []
+      });
+    }
+
+    if (url.pathname === "/api/qualitygates/project_status") {
+      return Response.json({
+        projectStatus: {
+          status: scenario === "clean" ? "OK" :
+                  scenario === "unavailable" ? "NONE" : "ERROR",
+          conditions: scenario === "review" ? [{
+            status: "ERROR",
+            metricKey: "new_coverage",
+            comparator: "LT",
+            actualValue: "67",
+            errorThreshold: "80"
+          }] : []
+        }
+      });
+    }
+  }
+
   if (url.pathname === "/api/issues/search") {
     return Response.json({
       total: 1,
@@ -177,10 +229,13 @@ globalThis.fetch = async (input) => {
     SONAR_PROJECT_KEY: "test-project",
     SONAR_ORGANIZATION: "test-org",
     SONAR_HOST_URL: "https://sonarcloud.io",
-    NIGHTGUARD_REPAIR_WORKSPACE: workspace
+    NIGHTGUARD_REPAIR_WORKSPACE: workspace,
+    NIGHTGUARD_TARGET_BRANCH: "main"
   };
 
   delete (env as NodeJS.ProcessEnv).NIGHTGUARD_RESUME_ID;
+  delete (env as NodeJS.ProcessEnv).NIGHTGUARD_TARGET_PR;
+
 
   const result = spawnSync(
     process.execPath,
@@ -199,6 +254,15 @@ globalThis.fetch = async (input) => {
   );
 
   const output = result.stdout + result.stderr;
+
+  if (scenario === "mismatch") {
+    assert.notEqual(result.status, 0);
+    assert.match(output, /Repair blocked/);
+    assert.doesNotMatch(output, /Activating Surgeon/);
+    assert.equal(git("rev-parse", "HEAD"), originalHead);
+    assert.equal(git("status", "--porcelain").trim(), "");
+    return;
+  }
 
   assert.equal(result.status, 0, output);
 
@@ -221,6 +285,50 @@ globalThis.fetch = async (input) => {
   );
 
   assert.equal(report.status, "succeeded");
+
+  assert.equal(report.output.revisionSafety.verified, true);
+  assert.equal(
+    report.output.revisionSafety.revision,
+    originalHead.trim()
+  );
+
+
+  if (scenario !== "repair") {
+    const expectedStatus = {
+      clean: "repository_clean",
+      unavailable: "analysis_unavailable",
+      review: "review_required"
+    }[scenario];
+
+    assert.equal(report.output.status, expectedStatus);
+    assert.equal(report.output.overview.repairsGenerated, 0);
+    assert.equal(report.output.overview.mergedRepairs, 0);
+    assert.equal(report.output.repair, null);
+    assert.equal(report.output.verification.localStatus, "not_run");
+    assert.equal(report.output.safety.mergeAllowed, false);
+    assert.equal(report.output.cost.estimatedTirionUsd, 0);
+
+    assert.match(output, /SURGEON.*Skipped/);
+    assert.match(output, /GUARDIAN.*Skipped/);
+
+    assert.equal(git("rev-parse", "HEAD"), originalHead);
+    assert.equal(git("status", "--porcelain").trim(), "");
+
+    return;
+  }
+
+  assert.equal(
+    report.output.status,
+    "awaiting_remote_verification"
+  );
+
+  assert.equal(
+    report.output.verification.localStatus,
+    "local_verification_passed"
+  );
+
+  assert.equal(report.output.safety.mergeAllowed, false);
+
 
   for (const node of [
     "scout", "surgeon", "guardian", "reporter"
@@ -248,3 +356,4 @@ globalThis.fetch = async (input) => {
     /const DEFAULT/
   );
 });
+}

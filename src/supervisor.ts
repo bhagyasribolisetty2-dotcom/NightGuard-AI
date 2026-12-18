@@ -20,9 +20,48 @@ import {
 
 import { createNightGuardTools } from "./supervisor-tools.js";
 import { runScout } from "./agents/scout.js";
+import { SonarQubeClient } from "./integrations/sonarqube.js";
+import { verifyRevision } from "./agents/revision.js";
+import { decideNextAction } from "./agents/decision.js";
+
+import type { AnalysisTarget } from "./types/issue.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
+
+function getAnalysisTarget(): AnalysisTarget {
+  const pr = process.env.NIGHTGUARD_TARGET_PR;
+  const branch = process.env.NIGHTGUARD_TARGET_BRANCH;
+
+  if (pr !== undefined && branch !== undefined) {
+    throw new Error("Choose either a pull request or a branch");
+  }
+
+  if (pr !== undefined) {
+    if (!/^[1-9][0-9]*$/.test(pr)) {
+      throw new Error("Invalid pull request number");
+    }
+
+    return { kind: "pullRequest", id: pr };
+  }
+
+  if (branch !== undefined) {
+    if (!branch.trim()) {
+      throw new Error("Invalid target branch");
+    }
+
+    return { kind: "branch", name: branch };
+  }
+
+  return { kind: "default" };
+}
+
+const analysisTarget = getAnalysisTarget();
+
+console.log(
+  "[OMEGA] Analysis target:",
+  JSON.stringify(analysisTarget)
+);
 
 const resumeId = process.env.NIGHTGUARD_RESUME_ID;
 
@@ -79,10 +118,41 @@ tools.register(
 
 
 
-const report = await runScout({
-        kind: "pullRequest",
-        id: "1"
-      });
+
+      const sonar = new SonarQubeClient();
+
+      const before = await sonar.getLatestAnalysis(
+        analysisTarget
+      ).catch(() => null);
+
+      const report = await runScout(analysisTarget);
+
+      const after = await sonar.getLatestAnalysis(
+        analysisTarget
+      ).catch(() => null);
+
+      const revisionSafety = verifyRevision(
+        before,
+        after,
+        gitWorkspace("rev-parse", "HEAD")
+      );
+
+      console.log(
+        "[SAFETY] Revision:",
+        revisionSafety.reason
+      );
+
+      const decision = decideNextAction(report);
+
+      if (
+        decision.action === "repair" &&
+        !revisionSafety.verified
+      ) {
+        throw new Error(
+          "Repair blocked: " + revisionSafety.reason
+        );
+      }
+
 
       console.log(
         "[SUPERVISOR] Detected issues:",
@@ -90,7 +160,7 @@ const report = await runScout({
       );
 
       return JSON.parse(
-        JSON.stringify(report)
+        JSON.stringify({ ...report, revisionSafety })
       ) as JsonObject;
     }
   })
@@ -125,7 +195,10 @@ const identity = {
   runId,
   workspace: workspaceRoot,
   branch: gitWorkspace("branch", "--show-current"),
-  baseCommit: gitWorkspace("rev-parse", "HEAD")
+  baseCommit: gitWorkspace("rev-parse", "HEAD"),
+  analysisTarget: JSON.stringify(analysisTarget),
+  sonarProject: process.env.SONAR_PROJECT_KEY ?? "",
+  sonarOrganization: process.env.SONAR_ORGANIZATION ?? ""
 };
 
 if (!identity.branch.startsWith("repair/")) {
