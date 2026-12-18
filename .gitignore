@@ -1,3 +1,10 @@
+.omega/*
+!.omega/first-run.json
+!.omega/first-run-evidence.json
+!.omega/framework/
+node_modules/
+dist/
+.env
 # Logs
 logs
 *.log
@@ -155,3 +162,28 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# NightGuard security and runtime files
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+*.pem
+*.key
+*.log
+*service-account*.json
+*credentials*.json
+
+.omega/
+.tirion/
+.agents/
+
+logs/
+reports/
+worktrees/
+checkpoints/
+.nightguard/
+coverage/
+node_modules/
+dist/
