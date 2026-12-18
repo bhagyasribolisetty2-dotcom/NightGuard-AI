@@ -17,7 +17,7 @@ async function main() {
         name.startsWith("scout-") &&
         name.endsWith(".json")
     )
-    .sort()
+    .sort((a, b) => a.localeCompare(b, "en"))
     .at(-1);
 
   if (!latest) {

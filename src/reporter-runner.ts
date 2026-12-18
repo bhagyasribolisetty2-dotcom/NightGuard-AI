@@ -12,7 +12,7 @@ async function readLatest(prefix: string) {
       name.startsWith(prefix + "-") &&
       name.endsWith(".json")
     )
-    .sort();
+    .sort((a, b) => a.localeCompare(b, "en"));
 
   const latest = files.at(-1);
 
