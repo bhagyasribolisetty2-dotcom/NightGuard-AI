@@ -193,6 +193,14 @@ function gitWorkspace(...args: string[]) {
 
 const identity = {
   runId,
+  workflowVersion:
+    process.env.NIGHTGUARD_EXTENDED_WORKFLOW === "1"
+      ? "v3"
+      : "v2",
+  publishingEnabled:
+    process.env.NIGHTGUARD_ENABLE_PUBLISH === "1",
+  githubRepository:
+    process.env.NIGHTGUARD_GITHUB_REPO ?? "",
   workspace: workspaceRoot,
   branch: gitWorkspace("branch", "--show-current"),
   baseCommit: gitWorkspace("rev-parse", "HEAD"),
@@ -359,6 +367,67 @@ const workflow = {
     }
   ]
 };
+
+if (process.env.NIGHTGUARD_EXTENDED_WORKFLOW === "1") {
+  workflow.id = "nightguard-pipeline-v3";
+
+  const reporter = workflow.nodes.find(
+    node => node.id === "reporter"
+  );
+
+  if (!reporter?.config) {
+    throw new Error("Missing Reporter node");
+  }
+
+  reporter.config.inputFrom =
+    "nodes.remote_guardian.content";
+
+  workflow.nodes.push(
+    {
+      id: "publisher",
+      kind: "tool",
+      label: "Publisher",
+      config: {
+        tool: "nightguard_publisher",
+        inputFrom: "nodes.guardian.content"
+      }
+    },
+    {
+      id: "remote_guardian",
+      kind: "tool",
+      label: "Remote Guardian",
+      config: {
+        tool: "nightguard_remote_guardian",
+        inputFrom: "nodes.publisher.content"
+      }
+    }
+  );
+
+  workflow.edges = workflow.edges.filter(
+    edge => edge.id !== "guardian-reporter"
+  );
+
+  workflow.edges.push(
+    {
+      id: "guardian-publisher",
+      source: "guardian",
+      target: "publisher",
+      kind: "next"
+    },
+    {
+      id: "publisher-remote-guardian",
+      source: "publisher",
+      target: "remote_guardian",
+      kind: "next"
+    },
+    {
+      id: "remote-guardian-reporter",
+      source: "remote_guardian",
+      target: "reporter",
+      kind: "next"
+    }
+  );
+}
 
 console.log("================================");
 console.log("     NIGHTGUARD AI SUPERVISOR");

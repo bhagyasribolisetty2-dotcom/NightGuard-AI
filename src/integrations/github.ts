@@ -29,6 +29,7 @@ export interface PullRequestInfo {
   url: string;
   state: string;
   isDraft: boolean;
+  isCrossRepository: boolean;
   headRefName: string;
   headRefOid: string;
   baseRefName: string;
@@ -153,6 +154,81 @@ export class GitHubClient {
     }
   }
 
+  private async readApi<T>(endpoint: string): Promise<T> {
+    const env: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin:/bin",
+      GH_PROMPT_DISABLED: "1",
+      GH_HOST: "github.com",
+      GH_NO_UPDATE_NOTIFIER: "1"
+    };
+
+    if (process.env.HOME) {
+      env.HOME = process.env.HOME;
+    }
+
+    const result = await this.execute(
+      "/usr/bin/gh",
+      ["api", "--method", "GET", endpoint],
+      {
+        cwd: this.workspace,
+        env,
+        encoding: "utf8",
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      }
+    );
+
+    return JSON.parse(result.stdout) as T;
+  }
+
+  async getVerificationRuns(commit: string) {
+    if (!/^[a-f0-9]{40}$/.test(commit)) {
+      throw new Error("Invalid workflow revision");
+    }
+
+    return this.readApi<{
+      total_count: number;
+      workflow_runs: {
+        id: number;
+        workflow_id: number;
+        event: string;
+        status: string;
+        conclusion: string | null;
+        head_sha: string;
+        head_branch: string;
+        path: string;
+        run_attempt: number;
+        created_at: string;
+      }[];
+    }>(
+      `repos/${this.repository}/actions/workflows/build.yml/runs` +
+      `?event=pull_request&head_sha=${commit}&per_page=100`
+    );
+  }
+
+  async getCommitChecks(commit: string) {
+    if (!/^[a-f0-9]{40}$/.test(commit)) {
+      throw new Error("Invalid check revision");
+    }
+
+    return this.readApi<{
+      total_count: number;
+      check_runs: {
+        id: number;
+        name: string;
+        status: string;
+        conclusion: string | null;
+        head_sha: string;
+        app: { slug: string; id: number };
+        details_url: string;
+        completed_at: string | null;
+      }[];
+    }>(
+      `repos/${this.repository}/commits/${commit}/check-runs` +
+      "?filter=latest&per_page=100"
+    );
+  }
+
   async getRepository(): Promise<RepositoryInfo> {
     const repo = await this.request<RepositoryInfo>([
       "repo",
@@ -183,7 +259,7 @@ export class GitHubClient {
       "view",
       String(number),
       "--json",
-      "number,url,state,isDraft,headRefName,headRefOid,baseRefName"
+      "number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository"
     ]);
   }
 }

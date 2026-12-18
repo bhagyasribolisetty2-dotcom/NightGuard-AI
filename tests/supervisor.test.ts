@@ -88,16 +88,18 @@ function createRepo(root: string) {
   return git;
 }
 
-test("Supervisor registers three agent tools", () => {
+test("Supervisor registers five agent tools", () => {
   const tools = createNightGuardTools("/tmp/test");
 
-  assert.equal(tools.length, 3);
+  assert.equal(tools.length, 5);
 
   assert.deepEqual(
     tools.map(tool => tool.name),
     [
       "nightguard_surgeon",
       "nightguard_guardian",
+      "nightguard_publisher",
+      "nightguard_remote_guardian",
       "nightguard_reporter"
     ]
   );
@@ -207,6 +209,9 @@ test("Supervisor rejects changed recovery identity", (t) => {
     join(directory, `${runId}-manifest.json`),
     JSON.stringify({
       runId,
+      workflowVersion: "v2",
+      publishingEnabled: false,
+      githubRepository: process.env.NIGHTGUARD_GITHUB_REPO ?? "",
       workspace,
       branch: "repair/incorrect",
       baseCommit: git("rev-parse", "HEAD").trim()
