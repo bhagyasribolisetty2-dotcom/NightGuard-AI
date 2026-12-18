@@ -11,7 +11,11 @@
     "check:scaffold": "tsx scripts/check-scaffold.ts",
     "prepack": "npm run check:scaffold",
     "scout": "tsx src/scout-runner.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "tirion:test": "tsx src/tirion-runner.ts",
+    "surgeon": "tsx src/surgeon-runner.ts",
+    "guardian": "tsx src/guardian-runner.ts",
+    "reporter": "tsx src/reporter-runner.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.1"
