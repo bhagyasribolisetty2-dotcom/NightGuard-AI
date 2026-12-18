@@ -1,4 +1,13 @@
 import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  realpathSync
+} from "node:fs";
+
+import { execFileSync } from "node:child_process";
+
+import {
   createOmega,
   createWorkflowCheckpointer,
   FileWorkflowRunStore,
@@ -14,7 +23,20 @@ import { runScout } from "./agents/scout.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
-const runId = `nightguard-${randomUUID()}`;
+
+const resumeId = process.env.NIGHTGUARD_RESUME_ID;
+
+const runId = resumeId ?? `nightguard-${randomUUID()}`;
+
+if (!/^nightguard-[a-f0-9-]{36}$/.test(runId)) {
+  throw new Error("Invalid NightGuard run ID");
+}
+
+console.log(
+  "[OMEGA] Execution mode:",
+  resumeId ? "RECOVERY" : "NEW RUN"
+);
+
 
 await mkdir(".omega/nightguard", {
   recursive: true,
@@ -54,7 +76,10 @@ tools.register(
     async execute() {
       console.log("[SUPERVISOR] Activating Scout");
 
-      const report = await runScout({
+
+
+
+const report = await runScout({
         kind: "pullRequest",
         id: "1"
       });
@@ -77,7 +102,65 @@ if (!workspace) {
   throw new Error("Missing NIGHTGUARD_REPAIR_WORKSPACE");
 }
 
-for (const agentTool of createNightGuardTools(workspace)) {
+
+const workspaceRoot = realpathSync(workspace);
+
+function gitWorkspace(...args: string[]) {
+  return execFileSync("git", args, {
+    cwd: workspaceRoot,
+    encoding: "utf8",
+    timeout: 15000
+  }).trim();
+}
+
+const identity = {
+  runId,
+  workspace: workspaceRoot,
+  branch: gitWorkspace("branch", "--show-current"),
+  baseCommit: gitWorkspace("rev-parse", "HEAD")
+};
+
+if (!identity.branch.startsWith("repair/")) {
+  throw new Error("A dedicated repair branch is required");
+}
+
+const manifestPath =
+  `.omega/nightguard/${runId}-manifest.json`;
+
+if (resumeId) {
+  if (!existsSync(manifestPath)) {
+    throw new Error("Recovery manifest not found");
+  }
+
+  const saved = JSON.parse(
+    readFileSync(manifestPath, "utf8")
+  );
+
+  for (const key of Object.keys(identity) as
+    (keyof typeof identity)[]) {
+    if (saved[key] !== identity[key]) {
+      throw new Error(
+        `Recovery identity mismatch: ${key}`
+      );
+    }
+  }
+
+  console.log("[RECOVERY] Workspace identity verified");
+
+} else {
+  if (gitWorkspace("status", "--porcelain")) {
+    throw new Error("Repair workspace must be clean");
+  }
+
+  writeFileSync(
+    manifestPath,
+    JSON.stringify(identity, null, 2),
+    { mode: 0o600, flag: "wx" }
+  );
+}
+
+for (const agentTool of createNightGuardTools(workspaceRoot)) {
+
   tools.register(agentTool);
 }
 
@@ -202,7 +285,58 @@ console.log("================================");
 console.log("[OMEGA] Run ID:", runId);
 console.log("[OMEGA] Started:", new Date().toISOString());
 
+
+const previousState = await app.getWorkflowState(
+  runId,
+  { checkpointer }
+);
+
+if (resumeId) {
+  if (!previousState) {
+    throw new Error("No recovery checkpoint found");
+  }
+
+  console.log(
+    "[RECOVERY] Previous status:",
+    previousState.status
+  );
+
+  console.log(
+    "[RECOVERY] Pending nodes:",
+    previousState.nextNodeIds
+  );
+
+  if (previousState.status !== "running") {
+    throw new Error(
+      "Only interrupted running workflows can resume"
+    );
+  }
+
+  const pending = previousState.nextNodeIds;
+
+  if (
+    pending.length !== 1 ||
+    !["input", "scout"].includes(pending[0])
+  ) {
+    throw new Error(
+      "Manual reconciliation required before recovery"
+    );
+  }
+
+  if (gitWorkspace("status", "--porcelain")) {
+    throw new Error(
+      "Interrupted workspace contains changes"
+    );
+  }
+
+  console.log("[RECOVERY] Safe checkpoint accepted");
+
+} else if (previousState) {
+  throw new Error("Unexpected existing workflow state");
+}
+
 const result = await app.runWorkflow(
+
   workflow as Parameters<typeof app.runWorkflow>[0],
   "Start NightGuard repository analysis",
   {
