@@ -15,7 +15,8 @@
     "tirion:test": "tsx src/tirion-runner.ts",
     "surgeon": "tsx src/surgeon-runner.ts",
     "guardian": "tsx src/guardian-runner.ts",
-    "reporter": "tsx src/reporter-runner.ts"
+    "reporter": "tsx src/reporter-runner.ts",
+    "nightshift": "tsx src/supervisor.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.1"
