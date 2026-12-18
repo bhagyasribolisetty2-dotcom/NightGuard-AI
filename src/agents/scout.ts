@@ -2,8 +2,10 @@ import { SonarQubeClient } from "../integrations/sonarqube.js";
 import { createRepairTasks } from "./repair-planner.js";
 import type { AnalysisTarget } from "../types/issue.js";
 
+const DEFAULT_TARGET: AnalysisTarget = { kind: "default" };
+
 export async function runScout(
-  target: AnalysisTarget = { kind: "default" }
+  target: AnalysisTarget = DEFAULT_TARGET
 ) {
   const startedAt = new Date().toISOString();
 

@@ -5,6 +5,8 @@ import type {
   QualityGateResponse
 } from "../types/issue.js";
 
+const DEFAULT_TARGET: AnalysisTarget = { kind: "default" };
+
 export class SonarQubeClient {
   private readonly token: string;
   private readonly project: string;
@@ -61,7 +63,7 @@ export class SonarQubeClient {
   }
 
   async getIssues(
-    target: AnalysisTarget = { kind: "default" }
+    target: AnalysisTarget = DEFAULT_TARGET
   ): Promise<SonarIssue[]> {
     const issues: SonarIssue[] = [];
 
@@ -93,7 +95,7 @@ export class SonarQubeClient {
   }
 
   async getQualityGate(
-    target: AnalysisTarget = { kind: "default" }
+    target: AnalysisTarget = DEFAULT_TARGET
   ): Promise<QualityGateResponse> {
     return this.request<QualityGateResponse>(
       "/api/qualitygates/project_status",
