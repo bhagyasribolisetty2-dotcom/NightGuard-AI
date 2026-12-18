@@ -21,6 +21,16 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Verify checkout revision
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+          echo "Verified revision: $EXPECTED_REVISION"
+
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -55,5 +65,6 @@ jobs:
             -Dsonar.organization=bhagyasribolisetty2-dotcom
             -Dsonar.projectKey=bhagyasribolisetty2-dotcom_NightGuard-AI
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.scm.revision=${{ github.event.pull_request.head.sha || github.sha }}
             -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=300

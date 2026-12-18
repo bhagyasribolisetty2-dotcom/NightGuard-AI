@@ -100,6 +100,65 @@ export class SonarQubeClient {
     };
   }
 
+  async getPullRequestAnalysis(number: number) {
+    if (!Number.isSafeInteger(number) || number < 1) {
+      throw new Error("Invalid SonarQube PR number");
+    }
+
+    const response = await this.request<{
+      pullRequests: {
+        key: string;
+        branch: string;
+        base: string;
+        target: string;
+        url: string;
+        analysisDate: string;
+        commit?: { sha: string };
+        status?: { qualityGateStatus: string };
+      }[];
+    }>(
+      "/api/project_pull_requests/list",
+      { project: this.project }
+    );
+
+    const matches = response.pullRequests.filter(
+      pr => pr.key === String(number)
+    );
+
+    if (matches.length === 0) {
+      return null;
+    }
+
+    if (matches.length !== 1) {
+      throw new Error("Ambiguous SonarQube PR analysis");
+    }
+
+    const pr = matches[0];
+
+    if (
+      !pr.commit ||
+      !/^[a-f0-9]{40}$/.test(pr.commit.sha) ||
+      !Number.isFinite(Date.parse(pr.analysisDate)) ||
+      !pr.status ||
+      !["OK", "ERROR", "NONE", "WARN"].includes(
+        pr.status.qualityGateStatus
+      )
+    ) {
+      throw new Error("Invalid SonarQube PR analysis");
+    }
+
+    return {
+      pullRequest: number,
+      branch: pr.branch,
+      base: pr.base,
+      target: pr.target,
+      url: pr.url,
+      revision: pr.commit.sha,
+      qualityGate: pr.status.qualityGateStatus,
+      analysisDate: pr.analysisDate
+    };
+  }
+
   async getIssues(
     target: AnalysisTarget = DEFAULT_TARGET
   ): Promise<SonarIssue[]> {
