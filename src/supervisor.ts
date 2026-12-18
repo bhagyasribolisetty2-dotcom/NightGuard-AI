@@ -106,10 +106,18 @@ if (!workspace) {
 const workspaceRoot = realpathSync(workspace);
 
 function gitWorkspace(...args: string[]) {
-  return execFileSync("git", args, {
+  return execFileSync("/usr/bin/git", args, {
     cwd: workspaceRoot,
     encoding: "utf8",
-    timeout: 15000
+    timeout: 15000,
+    env: {
+      PATH: "/usr/bin:/bin",
+      LANG: "C",
+      LC_ALL: "C",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_TERMINAL_PROMPT: "0"
+    }
   }).trim();
 }
 
