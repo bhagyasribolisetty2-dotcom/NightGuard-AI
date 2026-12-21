@@ -20,7 +20,8 @@
     "crash:test": "tsx src/crash-recovery-test.ts",
     "test:coverage": "c8 --all --include=\"**/*.ts\" --reporter=text --reporter=lcov tsx --test tests/*.test.ts",
     "github:test": "tsx src/github-runner.ts",
-    "remote-guardian:inspect": "tsx src/remote-guardian-runner.ts"
+    "remote-guardian:inspect": "tsx src/remote-guardian-runner.ts",
+    "nightshift:schedule": "bash scripts/nightshift-scheduler.sh"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.1"
