@@ -1,0 +1,18 @@
+[SAFETY] Supervisor execution lock acquired.
+[OMEGA] Analysis target: {"kind":"branch","name":"main"}
+[OMEGA] Execution mode: NEW RUN
+================================
+     NIGHTGUARD AI SUPERVISOR
+================================
+[OMEGA] Run ID: nightguard-736b6f51-a7ee-4547-8153-c4e2016b7f6e
+[OMEGA] Started: 2026-12-21T17:45:20.802Z
+[SUPERVISOR] Activating Scout
+[2026-12-21T17:45:21.779Z] [SCOUT] Agent started
+[SCOUT] Target: {"kind":"branch","name":"main"}
+[SCOUT] Connecting to SonarQube Cloud...
+[OMEGA] Status: failed
+[OMEGA] Step: input succeeded
+[OMEGA] Step: scout failed
+[OMEGA] Checkpoints: 2
+[OMEGA] Evidence: reports/nightguard-736b6f51-a7ee-4547-8153-c4e2016b7f6e.json
+[OMEGA] Failure: { error: 'fetch failed' }
