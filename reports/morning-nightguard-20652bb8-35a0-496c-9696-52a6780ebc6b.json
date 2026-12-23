@@ -1,0 +1,53 @@
+{
+  "agent": "Reporter",
+  "version": "1.0",
+  "generatedAt": "2026-12-18T15:48:29.710Z",
+  "status": "awaiting_remote_verification",
+  "overview": {
+    "detectedIssues": 5,
+    "plannedTasks": 7,
+    "repairsGenerated": 1,
+    "locallyVerified": 1,
+    "mergedRepairs": 0
+  },
+  "scout": {
+    "originalQualityGate": "ERROR"
+  },
+  "repair": {
+    "taskId": "issue-AaKEt8whUksCjy7gEjro",
+    "branch": "repair/omega-20261218-154620",
+    "file": "src/agents/scout.ts",
+    "summary": "Fixed SonarQube rule typescript:S7737 in `src/agents/scout.ts` by extracting the object literal default parameter `{ kind: \"default\" }` into a named constant `DEFAULT_TARGET`.\n\nVerification is pending Guardian review.",
+    "sessionId": "sess_977feca421d688be",
+    "durationSeconds": 28.301,
+    "diffSha256": "a9c3fcae711dafb9ee26febdb8d0e0234c294ac17ee6b4ea042011d6ff684fa8"
+  },
+  "verification": {
+    "localStatus": "local_verification_passed",
+    "checks": [
+      {
+        "name": "Dependency installation",
+        "passed": true
+      },
+      {
+        "name": "TypeScript validation",
+        "passed": true
+      },
+      {
+        "name": "Automated tests",
+        "passed": true
+      }
+    ],
+    "sonarStatus": "pending"
+  },
+  "safety": {
+    "deniedToolCalls": 0,
+    "toolCalls": 4,
+    "humanApproval": "pending",
+    "mergeAllowed": false
+  },
+  "cost": {
+    "estimatedTirionUsd": 0.008312
+  },
+  "nextAction": "Verify repaired revision with SonarQube and request human approval"
+}
