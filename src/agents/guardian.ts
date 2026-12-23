@@ -1,3 +1,4 @@
+
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { realpath } from "node:fs/promises";
@@ -16,11 +17,6 @@ interface RepairEvidence {
 
 export async function runGuardian(repair: RepairEvidence) {
   const startedAt = new Date().toISOString();
-  const checks: {
-    name: string;
-    passed: boolean;
-    output: string;
-  }[] = [];
 
   if (repair.status !== "repaired_pending_verification") {
     throw new Error("Repair is not eligible for verification");
@@ -34,6 +30,7 @@ export async function runGuardian(repair: RepairEvidence) {
       encoding: "utf8",
       timeout: 15000
     });
+
     return result.stdout;
   };
 
@@ -58,31 +55,42 @@ export async function runGuardian(repair: RepairEvidence) {
 
   const head = (await git("rev-parse", "HEAD")).trim();
 
-  const verifyWorkspace = async () => {
-    const status = await git(
-      "status", "--porcelain", "-z", "--untracked-files=all"
-    );
+  
+const verifyWorkspace = async () => {
+  const status = await git(
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all"
+  );
 
-    if (status !== ` M ${repair.file}\0`) {
-      throw new Error("Unexpected workspace changes");
-    }
+  const entries = status
+    .split("\n")
+    .filter(line => line.length > 0);
 
-    const diff = await git("diff", "--", repair.file);
+  if (
+    entries.length !== 1 ||
+    entries[0] !== ` M ${repair.file}`
+  ) {
+    throw new Error("Unexpected workspace changes");
+  }
 
-    if (diff !== repair.diff) {
-      throw new Error("Repair diff does not match evidence");
-    }
+  const diff = await git("diff", "--", repair.file);
 
-    if ((await git("rev-parse", "HEAD")).trim() !== head) {
-      throw new Error("Unexpected revision change");
-    }
+  if (diff !== repair.diff) {
+    throw new Error("Repair diff does not match evidence");
+  }
 
-    if ((await git("branch", "--show-current")).trim() !== branch) {
-      throw new Error("Unexpected branch change");
-    }
+  if ((await git("rev-parse", "HEAD")).trim() !== head) {
+    throw new Error("Unexpected revision change");
+  }
 
-    await git("diff", "--check");
-  };
+  if ((await git("branch", "--show-current")).trim() !== branch) {
+    throw new Error("Unexpected branch change");
+  }
+
+  await git("diff", "--check");
+};
+
 
   console.log("[GUARDIAN] Started:", startedAt);
   console.log("[GUARDIAN] Branch:", branch);
@@ -91,77 +99,47 @@ export async function runGuardian(repair: RepairEvidence) {
 
   console.log("[GUARDIAN] Repair integrity verified");
 
-  const env: NodeJS.ProcessEnv = {};
-
-  for (const key of [
-    "PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR"
-  ]) {
-    if (process.env[key] !== undefined) {
-      env[key] = process.env[key];
+  // These checks are deliberately NOT executed here.
+  // Target repository scripts are untrusted code.
+  const checks = [
+    {
+      name: "Dependency installation",
+      passed: false,
+      output: "Not run: automatic dependency installation is disabled for untrusted repositories."
+    },
+    {
+      name: "TypeScript validation",
+      passed: false,
+      output: "Not run: repository scripts require an isolated verification environment."
+    },
+    {
+      name: "Automated tests",
+      passed: false,
+      output: "Not run: repository scripts require an isolated verification environment."
     }
-  }
+  ];
 
-  const runCheck = async (
-    name: string,
-    command: string,
-    args: string[]
-  ) => {
-    console.log("[GUARDIAN] Running:", name);
-
-    try {
-      const result = await execute(command, args, {
-        cwd: root,
-        env,
-        encoding: "utf8",
-        timeout: 180000,
-        maxBuffer: 4 * 1024 * 1024
-      });
-
-      checks.push({
-        name,
-        passed: true,
-        output: result.stdout + result.stderr
-      });
-
-      console.log("[GUARDIAN] PASS:", name);
-      return true;
-    } catch {
-      checks.push({
-        name,
-        passed: false,
-        output: "Command failed or exceeded execution limits"
-      });
-
-      console.log("[GUARDIAN] FAIL:", name);
-      return false;
-    }
-  };
-
-  const installed = await runCheck(
-    "Dependency installation",
-    "npm",
-    ["ci", "--ignore-scripts"]
-  );
-
-  if (installed) {
-    await runCheck(
-      "TypeScript validation",
-      "npm",
-      ["run", "typecheck"]
-    );
-
-    await runCheck(
-      "Automated tests",
-      "npm",
-      ["test"]
-    );
-  }
-
+  // Recheck the repair after integrity inspection.
   await verifyWorkspace();
 
-  const passed =
-    checks.length === 3 &&
-    checks.every(check => check.passed);
+  const integrityChecks = [
+    {
+      name: "Repair diff matches supplied evidence",
+      passed: true
+    },
+    {
+      name: "Branch and base revision remain unchanged",
+      passed: true
+    },
+    {
+      name: "No unexpected workspace changes",
+      passed: true
+    },
+    {
+      name: "Git diff whitespace validation",
+      passed: true
+    }
+  ];
 
   return {
     agent: "Guardian",
@@ -175,10 +153,12 @@ export async function runGuardian(repair: RepairEvidence) {
       .digest("hex"),
     startedAt,
     completedAt: new Date().toISOString(),
-    status: passed
-      ? "local_verification_passed"
-      : "verification_failed",
+
+    status: "verification_pending",
+    integrityStatus: "integrity_verified",
+    integrityChecks,
     checks,
+
     sonarVerification: "pending",
     humanApproval: "pending",
     mergeAllowed: false

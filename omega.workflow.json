@@ -113,33 +113,7 @@
                 "terminal",
                 "data"
               ],
-              "tools": [
-                "terminal_exec",
-                "terminal_read",
-                "terminal_write",
-                "terminal_list",
-                "analyze_table",
-                "code_interpreter"
-              ],
-              "skills": [
-                "repo-inspection",
-                "test-driven-debugging",
-                "data-quality-review"
-              ],
               "handoffs": [],
-              "recommendedTools": [
-                "terminal_exec",
-                "terminal_read",
-                "terminal_write",
-                "terminal_list",
-                "analyze_table",
-                "code_interpreter"
-              ],
-              "recommendedSkills": [
-                "repo-inspection",
-                "test-driven-debugging",
-                "data-quality-review"
-              ],
               "recommendedHandoffs": [],
               "guardrails": [
                 "no-secrets",
@@ -157,19 +131,8 @@
             "omegaSchemaVersion": "2026-05-25",
             "omegaSchemaArtifactKind": "agent_spec"
           },
-          "tools": [
-            "terminal_exec",
-            "terminal_read",
-            "terminal_write",
-            "terminal_list",
-            "analyze_table",
-            "code_interpreter"
-          ],
-          "skills": [
-            "repo-inspection",
-            "test-driven-debugging",
-            "data-quality-review"
-          ]
+          "tools": [],
+          "skills": []
         }
       }
     },

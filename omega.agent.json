@@ -9,19 +9,8 @@
     "file",
     "event"
   ],
-  "tools": [
-    "terminal_exec",
-    "terminal_read",
-    "terminal_write",
-    "terminal_list",
-    "analyze_table",
-    "code_interpreter"
-  ],
-  "skills": [
-    "repo-inspection",
-    "test-driven-debugging",
-    "data-quality-review"
-  ],
+  "tools": [],
+  "skills": [],
   "memory": {
     "enabled": true,
     "scopes": [
@@ -90,33 +79,7 @@
         "terminal",
         "data"
       ],
-      "tools": [
-        "terminal_exec",
-        "terminal_read",
-        "terminal_write",
-        "terminal_list",
-        "analyze_table",
-        "code_interpreter"
-      ],
-      "skills": [
-        "repo-inspection",
-        "test-driven-debugging",
-        "data-quality-review"
-      ],
       "handoffs": [],
-      "recommendedTools": [
-        "terminal_exec",
-        "terminal_read",
-        "terminal_write",
-        "terminal_list",
-        "analyze_table",
-        "code_interpreter"
-      ],
-      "recommendedSkills": [
-        "repo-inspection",
-        "test-driven-debugging",
-        "data-quality-review"
-      ],
       "recommendedHandoffs": [],
       "guardrails": [
         "no-secrets",
@@ -174,69 +137,6 @@
           "label": "echo",
           "status": "compiled",
           "detail": "echo with text, file, event modalities"
-        },
-        {
-          "nodeId": "tool_terminal_exec",
-          "kind": "tool",
-          "label": "terminal_exec",
-          "status": "compiled",
-          "detail": "terminal_exec"
-        },
-        {
-          "nodeId": "tool_terminal_read",
-          "kind": "tool",
-          "label": "terminal_read",
-          "status": "compiled",
-          "detail": "terminal_read"
-        },
-        {
-          "nodeId": "tool_terminal_write",
-          "kind": "tool",
-          "label": "terminal_write",
-          "status": "compiled",
-          "detail": "terminal_write"
-        },
-        {
-          "nodeId": "tool_terminal_list",
-          "kind": "tool",
-          "label": "terminal_list",
-          "status": "compiled",
-          "detail": "terminal_list"
-        },
-        {
-          "nodeId": "tool_analyze_table",
-          "kind": "tool",
-          "label": "analyze_table",
-          "status": "compiled",
-          "detail": "analyze_table"
-        },
-        {
-          "nodeId": "tool_code_interpreter",
-          "kind": "tool",
-          "label": "code_interpreter",
-          "status": "compiled",
-          "detail": "code_interpreter"
-        },
-        {
-          "nodeId": "skill_repo_inspection",
-          "kind": "skill",
-          "label": "repo-inspection",
-          "status": "compiled",
-          "detail": "repo-inspection"
-        },
-        {
-          "nodeId": "skill_test_driven_debugging",
-          "kind": "skill",
-          "label": "test-driven-debugging",
-          "status": "compiled",
-          "detail": "test-driven-debugging"
-        },
-        {
-          "nodeId": "skill_data_quality_review",
-          "kind": "skill",
-          "label": "data-quality-review",
-          "status": "compiled",
-          "detail": "data-quality-review"
         },
         {
           "nodeId": "memory",

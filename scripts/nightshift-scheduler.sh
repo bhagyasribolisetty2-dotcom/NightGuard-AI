@@ -5,8 +5,79 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 umask 077
 
+# Load the exact configuration saved by the website. Never use silent defaults.
+CONFIG_FILE="$ROOT/.omega/nightguard/dashboard-config.json"
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "[SAFETY] Website configuration not found. Configure the repository first."
+  exit 2
+fi
+
+CONFIG_VALUES="$(node - "$CONFIG_FILE" <<'NODE'
+const fs = require("node:fs");
+const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+
+if (
+  typeof config.repository !== "string" ||
+  !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repository) ||
+  typeof config.branch !== "string" ||
+  typeof config.projectFolder !== "string" ||
+  typeof config.analysisEnabled !== "boolean" ||
+  typeof config.repairEnabled !== "boolean" ||
+  config.publishingEnabled !== false
+) {
+  throw new Error("Invalid or incomplete dashboard configuration.");
+}
+
+const folder = config.projectFolder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+const parts = folder.split("/");
+
+if (
+  !folder ||
+  parts.some(part => !part || part === "." || part === ".." || part.startsWith("."))
+) {
+  throw new Error("Unsafe project folder in dashboard configuration.");
+}
+
+process.stdout.write([
+  config.repository,
+  config.branch,
+  folder,
+  String(config.analysisEnabled),
+  String(config.repairEnabled)
+].join("\n"));
+NODE
+)" || {
+  echo "[SAFETY] Could not read a valid website configuration. Stopping."
+  exit 2
+}
+
+mapfile -t CONFIG_VALUES <<< "$CONFIG_VALUES"
+
+if (( ${#CONFIG_VALUES[@]} != 5 )); then
+  echo "[SAFETY] Configuration is incomplete. Stopping."
+  exit 2
+fi
+
+NIGHTGUARD_GITHUB_REPO="${CONFIG_VALUES[0]}"
+NIGHTGUARD_TARGET_BRANCH="${CONFIG_VALUES[1]}"
+NIGHTGUARD_PROJECT_FOLDER="${CONFIG_VALUES[2]}"
+NIGHTGUARD_ANALYSIS_ENABLED="${CONFIG_VALUES[3]}"
+NIGHTGUARD_REPAIR_ENABLED="${CONFIG_VALUES[4]}"
+
+if [[ "$NIGHTGUARD_ANALYSIS_ENABLED" != "true" ]]; then
+  echo "[SAFETY] Repository analysis is disabled in website configuration."
+  exit 2
+fi
+
+if ! git check-ref-format --branch "$NIGHTGUARD_TARGET_BRANCH" >/dev/null 2>&1; then
+  echo "[SAFETY] Invalid configured target branch."
+  exit 2
+fi
+
+
 DURATION="${NIGHTGUARD_SCHEDULER_DURATION_SECONDS:-21600}"
-INTERVAL="${NIGHTGUARD_SCHEDULER_INTERVAL_SECONDS:-900}"
+INTERVAL="${NIGHTGUARD_SCHEDULER_INTERVAL_SECONDS:-300}"
 
 if [[ ! "$DURATION" =~ ^[0-9]+$ ]] ||
    [[ ! "$INTERVAL" =~ ^[0-9]+$ ]] ||
@@ -205,38 +276,76 @@ while (( NEXT_START < DEADLINE )); do
   STATUS="failed"
   DISPOSITION="preserved"
 
-  if ! git fetch origin main; then
-    echo "[ERROR] Could not fetch origin/main."
-    echo "[SAFETY] Recording failed cycle and stopping."
+    # Always create the repair workspace from the selected GitHub repository.
+  TARGET_REPO_ROOT="$WORKTREE_ROOT/target-repository"
+  TARGET_BRANCH="$NIGHTGUARD_TARGET_BRANCH"
 
-    CYCLE_END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    append_cycle \
-      "$CYCLE_INDEX" "failed" 1 \
-      "$CYCLE_START" "$CYCLE_END" "$BRANCH" \
-      "$WORKSPACE" "" "" "$LOG" "fetch-failed"
-    write_summary
-    break
+  if ! git check-ref-format --branch "$TARGET_BRANCH" >/dev/null 2>&1; then
+    echo "[ERROR] Invalid target branch: $TARGET_BRANCH"
+    exit 2
   fi
 
-  if ! git worktree add -b "$BRANCH" "$WORKSPACE" origin/main; then
-    echo "[ERROR] Could not create fresh repair worktree."
-    echo "[SAFETY] Recording failed cycle and stopping."
+  REPORTED_REPO="$(gh repo view "$NIGHTGUARD_GITHUB_REPO" \
+    --json nameWithOwner --jq '.nameWithOwner')" || {
+      echo "[ERROR] Could not verify the selected GitHub repository."
+      exit 1
+    }
 
-    CYCLE_END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    append_cycle \
-      "$CYCLE_INDEX" "failed" 1 \
-      "$CYCLE_START" "$CYCLE_END" "$BRANCH" \
-      "$WORKSPACE" "" "" "$LOG" "worktree-creation-failed"
-    write_summary
-    break
+  if [[ "${REPORTED_REPO,,}" != "${NIGHTGUARD_GITHUB_REPO,,}" ]]; then
+    echo "[SAFETY] GitHub repository identity mismatch. Stopping."
+    exit 1
+  fi
+
+  if [[ ! -d "$TARGET_REPO_ROOT/.git" ]]; then
+    if [[ -e "$TARGET_REPO_ROOT" ]]; then
+      echo "[SAFETY] Target clone path already exists but is not a Git repository."
+      exit 1
+    fi
+
+    if ! gh repo clone "$NIGHTGUARD_GITHUB_REPO" "$TARGET_REPO_ROOT"; then
+      echo "[ERROR] Could not clone selected repository."
+      exit 1
+    fi
+  fi
+
+  ACTUAL_REPO="$(git -C "$TARGET_REPO_ROOT" remote get-url origin)"
+
+  if [[ "$ACTUAL_REPO" != "https://github.com/$NIGHTGUARD_GITHUB_REPO.git" &&
+        "$ACTUAL_REPO" != "https://github.com/$NIGHTGUARD_GITHUB_REPO" &&
+        "$ACTUAL_REPO" != "git@github.com:$NIGHTGUARD_GITHUB_REPO.git" &&
+        "$ACTUAL_REPO" != "git@github.com:$NIGHTGUARD_GITHUB_REPO" ]]; then
+    echo "[SAFETY] Target clone origin does not match selected repository."
+    exit 1
+  fi
+
+  if ! git -C "$TARGET_REPO_ROOT" fetch origin \
+    "refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"; then
+    echo "[ERROR] Could not fetch selected target branch."
+    exit 1
+  fi
+
+  if [[ -e "$WORKSPACE" ]]; then
+    echo "[SAFETY] Workspace already exists. Refusing to overwrite it."
+    exit 1
+  fi
+
+  if ! git -C "$TARGET_REPO_ROOT" worktree add \
+    -b "$BRANCH" \
+    "$WORKSPACE" \
+    "origin/$TARGET_BRANCH"; then
+    echo "[ERROR] Could not create target repository worktree."
+    exit 1
   fi
 
   set +e
   env \
     NIGHTGUARD_REPAIR_WORKSPACE="$WORKSPACE" \
-    NIGHTGUARD_TARGET_BRANCH="main" \
+      NIGHTGUARD_PROJECT_FOLDER="$NIGHTGUARD_PROJECT_FOLDER" \
+    NIGHTGUARD_TARGET_BRANCH="$TARGET_BRANCH" \
     NIGHTGUARD_EXTENDED_WORKFLOW="1" \
     NIGHTGUARD_ENABLE_PUBLISH="0" \
+    NIGHTGUARD_ANALYSIS_ENABLED="$NIGHTGUARD_ANALYSIS_ENABLED" \
+    NIGHTGUARD_REPAIR_ENABLED="$NIGHTGUARD_REPAIR_ENABLED" \
     NIGHTGUARD_GITHUB_REPO="$NIGHTGUARD_GITHUB_REPO" \
     bash scripts/nightshift.sh 2>&1 | tee "$LOG"
 
@@ -253,19 +362,8 @@ while (( NEXT_START < DEADLINE )); do
     STATUS="succeeded"
   fi
 
-  if [[ -z "$(git -C "$WORKSPACE" status --porcelain)" ]] &&
-     [[ "$STATUS" == "succeeded" ]]; then
-    if git worktree remove "$WORKSPACE"; then
-      if git branch -D "$BRANCH" >/dev/null; then
-        DISPOSITION="clean-worktree-removed"
-      else
-        DISPOSITION="worktree-removed-branch-preserved"
-        echo "[WARNING] Worktree removed but branch cleanup failed."
-      fi
-    else
-      DISPOSITION="cleanup-failed-worktree-preserved"
-      echo "[WARNING] Worktree cleanup failed; preserving evidence."
-    fi
+    if [[ "$STATUS" == "succeeded" ]]; then
+    DISPOSITION="preserved-after-success"
   else
     DISPOSITION="preserved-for-investigation"
   fi

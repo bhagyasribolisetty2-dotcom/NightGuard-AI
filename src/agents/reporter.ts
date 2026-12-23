@@ -1,3 +1,4 @@
+
 import { createHash } from "node:crypto";
 
 interface ScoutEvidence {
@@ -30,8 +31,13 @@ interface GuardianEvidence {
   branch: string;
   file: string;
   status: string;
+  integrityStatus?: string;
   diffSha256: string;
   checks: {
+    name: string;
+    passed: boolean;
+  }[];
+  integrityChecks?: {
     name: string;
     passed: boolean;
   }[];
@@ -73,6 +79,12 @@ export function runReporter(
     guardian.checks.length === 3 &&
     guardian.checks.every(check => check.passed);
 
+  const verificationPending =
+    guardian.status === "verification_pending" &&
+    guardian.integrityStatus === "integrity_verified" &&
+    guardian.integrityChecks?.length === 4 &&
+    guardian.integrityChecks.every(check => check.passed);
+
   const costUsd =
     surgeon.estimatedCostMicros === null
       ? null
@@ -82,9 +94,12 @@ export function runReporter(
     agent: "Reporter",
     version: "1.0",
     generatedAt: new Date().toISOString(),
+
     status: localPassed
       ? "awaiting_remote_verification"
-      : "review_required",
+      : verificationPending
+        ? "verification_pending"
+        : "review_required",
 
     overview: {
       detectedIssues: scout.totalIssues,
@@ -112,6 +127,8 @@ export function runReporter(
 
     verification: {
       localStatus: guardian.status,
+      integrityStatus: guardian.integrityStatus ?? "unknown",
+      integrityChecks: guardian.integrityChecks ?? [],
       checks: guardian.checks.map(check => ({
         name: check.name,
         passed: check.passed
@@ -132,6 +149,8 @@ export function runReporter(
 
     nextAction: localPassed
       ? "Verify repaired revision with SonarQube and request human approval"
-      : "Investigate failed verification checks"
+      : verificationPending
+        ? "Run build and tests in an isolated verification environment before considering the repair verified"
+        : "Investigate failed verification or integrity checks"
   };
 }

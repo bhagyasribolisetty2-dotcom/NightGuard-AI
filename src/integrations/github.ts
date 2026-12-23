@@ -263,3 +263,113 @@ export class GitHubClient {
     ]);
   }
 }
+
+export interface GitHubRepositorySummary {
+  nameWithOwner: string;
+  description: string;
+  isPrivate: boolean;
+  defaultBranch: string | null;
+  viewerPermission: string;
+}
+
+export async function listGitHubRepositories(
+  execute: CommandExecutor = defaultExecute,
+  workspace: string = process.cwd()
+): Promise<GitHubRepositorySummary[]> {
+  const env: NodeJS.ProcessEnv = {
+    PATH: "/usr/bin:/bin",
+    GH_PROMPT_DISABLED: "1",
+    GH_HOST: "github.com",
+    GH_NO_UPDATE_NOTIFIER: "1",
+    GH_NO_EXTENSION_UPDATE_NOTIFIER: "1"
+  };
+
+  for (const key of [
+    "HOME", "USER", "LANG", "LC_ALL"
+  ]) {
+    if (process.env[key] !== undefined) {
+      env[key] = process.env[key];
+    }
+  }
+
+  const result = await execute(
+    "/usr/bin/gh",
+    [
+      "repo",
+      "list",
+      "--limit",
+      "100",
+      "--json",
+      "nameWithOwner,description,isPrivate,defaultBranchRef,viewerPermission"
+    ],
+    {
+      cwd: workspace,
+      env,
+      encoding: "utf8",
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    }
+  );
+
+  const parsed: unknown = JSON.parse(result.stdout);
+
+  if (!Array.isArray(parsed)) {
+    throw new Error("Invalid GitHub repository response");
+  }
+
+  return parsed.map((item: unknown) => {
+    if (
+      typeof item !== "object" ||
+      item === null
+    ) {
+      throw new Error("Invalid GitHub repository entry");
+    }
+
+    const repo = item as {
+      nameWithOwner?: unknown;
+      description?: unknown;
+      isPrivate?: unknown;
+      defaultBranchRef?: {
+        name?: unknown;
+      } | null;
+      viewerPermission?: unknown;
+    };
+
+    if (
+      typeof repo.nameWithOwner !== "string" ||
+      !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/
+        .test(repo.nameWithOwner) ||
+      typeof repo.isPrivate !== "boolean" ||
+      typeof repo.viewerPermission !== "string" ||
+      (
+        repo.description !== null &&
+        repo.description !== undefined &&
+        typeof repo.description !== "string"
+      ) ||
+      (
+        repo.defaultBranchRef !== null &&
+        repo.defaultBranchRef !== undefined &&
+        (
+          typeof repo.defaultBranchRef !== "object" ||
+          typeof repo.defaultBranchRef.name !== "string"
+        )
+      )
+    ) {
+      throw new Error("Invalid GitHub repository entry");
+    }
+
+    return {
+      nameWithOwner: repo.nameWithOwner,
+      description:
+        typeof repo.description === "string"
+          ? repo.description
+          : "",
+      isPrivate: repo.isPrivate,
+      defaultBranch:
+        typeof repo.defaultBranchRef?.name === "string"
+          ? repo.defaultBranchRef.name
+          : null,
+      viewerPermission: repo.viewerPermission
+    };
+  });
+}

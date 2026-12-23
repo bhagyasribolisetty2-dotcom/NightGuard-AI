@@ -8,6 +8,7 @@ import {
 import { execFileSync } from "node:child_process";
 
 import {
+  approvalStep,
   createOmega,
   createWorkflowCheckpointer,
   FileWorkflowRunStore,
@@ -27,7 +28,12 @@ import { decideNextAction } from "./agents/decision.js";
 import type { AnalysisTarget } from "./types/issue.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-
+type NightGuardWorkflowNode =
+  import("@future-agi/omega-core").OmegaWorkflowStepLike extends infer T
+    ? T extends { node: infer N }
+      ? N
+      : T
+    : never;
 
 function getAnalysisTarget(): AnalysisTarget {
   const pr = process.env.NIGHTGUARD_TARGET_PR;
@@ -276,7 +282,23 @@ const checkpointer = createWorkflowCheckpointer({
   maxCheckpoints: 30
 });
 
-const workflow = {
+const workflow: {
+  id: string;
+  name: string;
+  entryNodeIds: string[];
+  outputNodeId: string;
+  nodes: NightGuardWorkflowNode[];
+  edges: {
+  id: string;
+  source: string;
+  target: string;
+  kind: "next" | "branch" | "fallback" | "error";
+  condition?: {
+    path?: string;
+    equals?: string;
+  };
+}[];
+} = {
   id: "nightguard-pipeline-v2",
   name: "NightGuard Supervisor V1",
   entryNodeIds: ["input"],
@@ -380,53 +402,79 @@ if (process.env.NIGHTGUARD_EXTENDED_WORKFLOW === "1") {
   }
 
   reporter.config.inputFrom =
-    "nodes.remote_guardian.content";
+  "nodes.guardian.content";
 
   workflow.nodes.push(
-    {
-      id: "publisher",
-      kind: "tool",
-      label: "Publisher",
-      config: {
-        tool: "nightguard_publisher",
-        inputFrom: "nodes.guardian.content"
-      }
-    },
-    {
-      id: "remote_guardian",
-      kind: "tool",
-      label: "Remote Guardian",
-      config: {
-        tool: "nightguard_remote_guardian",
-        inputFrom: "nodes.publisher.content"
-      }
+  approvalStep("publisher-approval", {
+    approvalId: "nightguard-publisher-approval",
+    label: "Human Publishing Approval",
+    reason:
+      "Review the verified repair before allowing the Publisher agent to proceed.",
+    required: true,
+    allowedDecisions: ["approve", "reject"]
+  }).node,
+  {
+    id: "publisher",
+    kind: "tool",
+    label: "Publisher",
+    config: {
+      tool: "nightguard_publisher",
+      inputFrom: "nodes.guardian.content"
     }
-  );
-
-  workflow.edges = workflow.edges.filter(
-    edge => edge.id !== "guardian-reporter"
-  );
-
-  workflow.edges.push(
-    {
-      id: "guardian-publisher",
-      source: "guardian",
-      target: "publisher",
-      kind: "next"
-    },
-    {
-      id: "publisher-remote-guardian",
-      source: "publisher",
-      target: "remote_guardian",
-      kind: "next"
-    },
-    {
-      id: "remote-guardian-reporter",
-      source: "remote_guardian",
-      target: "reporter",
-      kind: "next"
+  },
+  {
+    id: "remote_guardian",
+    kind: "tool",
+    label: "Remote Guardian",
+    config: {
+      tool: "nightguard_remote_guardian",
+      inputFrom: "nodes.publisher.content"
     }
-  );
+  }
+);
+
+ workflow.edges = workflow.edges.filter(
+  edge =>
+    edge.id !== "guardian-reporter" &&
+    edge.id !== "guardian-publisher"
+);
+
+workflow.edges.push(
+  {
+  id: "guardian-approval",
+  source: "guardian",
+  target: "publisher-approval",
+  kind: "branch",
+  condition: {
+    path: "output.status",
+    equals: "local_verification_passed"
+  }
+},
+{
+  id: "guardian-reporter",
+  source: "guardian",
+  target: "reporter",
+  kind: "fallback"
+},
+  {
+    id: "approval-publisher",
+    source: "publisher-approval",
+    target: "publisher",
+    kind: "next"
+  },
+  {
+    id: "publisher-remote-guardian",
+    source: "publisher",
+    target: "remote_guardian",
+    kind: "next"
+  },
+  {
+    id: "remote-guardian-reporter",
+    source: "remote_guardian",
+    target: "reporter",
+    kind: "next"
+  }
+);
 }
 
 console.log("================================");

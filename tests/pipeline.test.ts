@@ -292,9 +292,27 @@ globalThis.fetch = async (input) => {
 
   assert.equal(report.status, "succeeded");
 
-  if (extended) {
-    assert.ok(report.checkpoints.length >= 9);
-  }
+ if (extended) {
+  const succeeded = (nodeId: string) =>
+    report.steps.some(
+      (step: { nodeId: string; status: string }) =>
+        step.nodeId === nodeId && step.status === "succeeded"
+    );
+
+  assert.ok(succeeded("reporter"), "Reporter must complete");
+
+  assert.ok(
+    !succeeded("publisher"),
+    "Publisher must not run without verified repair and approval"
+  );
+
+  assert.ok(
+    !succeeded("remote_guardian"),
+    "Remote Guardian must not run when publishing is skipped"
+  );
+
+  assert.equal(report.status, "succeeded");
+}
 
 
   assert.equal(report.output.revisionSafety.verified, true);
@@ -329,14 +347,14 @@ globalThis.fetch = async (input) => {
   }
 
   assert.equal(
-    report.output.status,
-    "awaiting_remote_verification"
-  );
+  report.output.status,
+  "verification_pending"
+);
 
-  assert.equal(
-    report.output.verification.localStatus,
-    "local_verification_passed"
-  );
+assert.equal(
+  report.output.verification.localStatus,
+  "verification_pending"
+);
 
   assert.equal(report.output.safety.mergeAllowed, false);
 

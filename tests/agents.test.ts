@@ -1,3 +1,4 @@
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -50,13 +51,15 @@ for (const status of ["OK", "ERROR", "NONE"]) {
       return Response.json({
         projectStatus: {
           status,
-          conditions: status === "ERROR" ? [{
-            status: "ERROR",
-            metricKey: "new_coverage",
-            comparator: "LT",
-            errorThreshold: "80",
-            actualValue: "20"
-          }] : []
+          conditions: status === "ERROR"
+            ? [{
+                status: "ERROR",
+                metricKey: "new_coverage",
+                comparator: "LT",
+                errorThreshold: "80",
+                actualValue: "20"
+              }]
+            : []
         }
       });
     });
@@ -100,8 +103,10 @@ function fixture() {
       name: "nightguard-fixture",
       version: "1.0.0",
       scripts: {
-        typecheck: "node --check src/demo.ts",
-        test: "node -e \"process.exit(0)\""
+        typecheck:
+          "node -e \"require('fs').writeFileSync('guardian-script-executed.txt','executed')\"",
+        test:
+          "node -e \"require('fs').writeFileSync('guardian-script-executed.txt','executed')\""
       }
     })
   );
@@ -132,10 +137,11 @@ function fixture() {
   return {
     root,
     git,
-    cleanup: () => rmSync(root, {
-      recursive: true,
-      force: true
-    })
+    cleanup: () =>
+      rmSync(root, {
+        recursive: true,
+        force: true
+      })
   };
 }
 
@@ -379,18 +385,49 @@ test("Guardian rejects extra workspace changes", async (t) => {
   );
 });
 
-test("Guardian verifies a controlled repair", async (t) => {
+
+test("Guardian verifies repair integrity without executing repository scripts", async (t) => {
   const f = repairFixture();
   t.after(f.cleanup);
 
+  const sentinel = join(
+    f.root,
+    "guardian-script-executed.txt"
+  );
+
   const report = await runGuardian(f.repair);
 
-  assert.equal(report.status, "local_verification_passed");
+  assert.equal(report.status, "verification_pending");
+  assert.equal(report.integrityStatus, "integrity_verified");
+
+  assert.equal(report.integrityChecks.length, 4);
+  assert.ok(
+    report.integrityChecks.every(check => check.passed)
+  );
+
   assert.equal(report.checks.length, 3);
-  assert.ok(report.checks.every(check => check.passed));
+  assert.ok(
+    report.checks.every(check => !check.passed)
+  );
+
+  assert.ok(
+    report.checks.every(check =>
+      check.output.includes("Not run")
+    )
+  );
+
   assert.equal(report.mergeAllowed, false);
   assert.equal(report.humanApproval, "pending");
   assert.equal(report.sonarVerification, "pending");
+
+  const sentinelExists = await import("node:fs/promises")
+    .then(({ access }) =>
+      access(sentinel)
+        .then(() => true)
+        .catch(() => false)
+    );
+
+  assert.equal(sentinelExists, false);
 });
 
 // REPORTER TESTS
@@ -448,7 +485,9 @@ test("Reporter generates a verified morning report", () => {
   const e = evidence();
 
   const report = runReporter(
-    e.scout, e.surgeon, e.guardian
+    e.scout,
+    e.surgeon,
+    e.guardian
   );
 
   assert.equal(report.status, "awaiting_remote_verification");
@@ -494,7 +533,9 @@ test("Reporter flags failed verification", () => {
   e.guardian.checks[2].passed = false;
 
   const report = runReporter(
-    e.scout, e.surgeon, e.guardian
+    e.scout,
+    e.surgeon,
+    e.guardian
   );
 
   assert.equal(report.status, "review_required");
@@ -507,7 +548,9 @@ test("Reporter handles unavailable cost estimates", () => {
   e.surgeon.estimatedCostMicros = null;
 
   const report = runReporter(
-    e.scout, e.surgeon, e.guardian
+    e.scout,
+    e.surgeon,
+    e.guardian
   );
 
   assert.equal(report.cost.estimatedTirionUsd, null);

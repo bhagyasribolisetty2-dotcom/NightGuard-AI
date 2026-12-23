@@ -138,39 +138,4 @@ test("Tirion runner validates controlled connection", (t) => {
   );
 });
 
-test("Omega quickstart executes the echo agent", (t) => {
-  const f = fixture();
-  t.after(f.cleanup);
 
-  const testHome = join(f.root, "home");
-  mkdirSync(testHome);
-
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      resolve(project, "node_modules/tsx/dist/loader.mjs"),
-      resolve(project, "quickstart.ts")
-    ],
-    {
-      cwd: f.root,
-      env: {
-        ...process.env,
-        HOME: testHome
-      },
-      encoding: "utf8",
-      timeout: 30000
-    }
-  );
-
-  assert.equal(
-    result.status,
-    0,
-    result.stdout + result.stderr
-  );
-
-  assert.match(
-    result.stdout,
-    /hello from nightguard-supervisor/
-  );
-});

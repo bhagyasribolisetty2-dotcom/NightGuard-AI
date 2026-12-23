@@ -1,23 +1,95 @@
+
 import express, { Request, Response } from "express";
-import cors from "cors";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { FileWorkflowRunStore } from "@future-agi/omega-core";
-
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  getGitHubAppConfig,
+  exchangeGitHubCode,
+  getGitHubUser,
+  findAccountInstallation,
+  listInstallationRepositories,
+  verifyInstallationContentsAccess
+} from "./github-app.js";
+import { createSchedulerControlRouter } from "./scheduler-control.js";
+import { getDashboardSonarStatus } from "./sonarqube.js";
+import { createSonarDashboardRouter } from "./sonar-dashboard.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const app = express();
-app.use(cors());
 app.use(express.json());
 
 const ROOT = path.resolve(__dirname, "../..");
 const OMEGA_STORE_PATH = path.join(ROOT, ".omega", "nightguard");
 const REPORTS_PATH = path.join(ROOT, "reports");
 const SESSIONS_PATH = path.join(REPORTS_PATH, "nightshift-sessions");
+const GITHUB_AUTH_PATH = path.join(
+  process.env.HOME || process.env.USERPROFILE || ".",
+  ".config",
+  "nightguard",
+  "github-auth.json"
+);
+
+type GitHubAuth = {
+  account: string;
+  accountId: number;
+  installationId: number;
+  connectedAt: string;
+};
+
+const pendingGitHubStates = new Map<string, number>();
+
+function readGitHubAuth(): GitHubAuth | null {
+  try {
+    if (!fs.existsSync(GITHUB_AUTH_PATH)) return null;
+    return JSON.parse(fs.readFileSync(GITHUB_AUTH_PATH, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function saveGitHubAuth(auth: GitHubAuth): void {
+  fs.mkdirSync(path.dirname(GITHUB_AUTH_PATH), {
+    recursive: true,
+    mode: 0o700
+  });
+
+  const tempPath = `${GITHUB_AUTH_PATH}.${process.pid}.tmp`;
+
+  fs.writeFileSync(tempPath, JSON.stringify(auth, null, 2), {
+    encoding: "utf8",
+    mode: 0o600,
+    flag: "wx"
+  });
+
+  fs.renameSync(tempPath, GITHUB_AUTH_PATH);
+  fs.chmodSync(GITHUB_AUTH_PATH, 0o600);
+}
+
+function getOAuthStateCookie(req: Request): string | null {
+  const cookieHeader = req.headers.cookie || "";
+
+  const cookie = cookieHeader
+    .split(";")
+    .map(value => value.trim())
+    .find(value => value.startsWith("ng_github_oauth_state="));
+
+  return cookie
+    ? decodeURIComponent(cookie.substring("ng_github_oauth_state=".length))
+    : null;
+}
+
+function clearOAuthStateCookie(res: Response): void {
+  res.setHeader(
+    "Set-Cookie",
+    "ng_github_oauth_state=; HttpOnly; SameSite=Lax; Path=/api/github; Max-Age=0"
+  );
+}
 
 function readJsonl(filePath: string): any[] {
   if (!fs.existsSync(filePath)) return [];
@@ -49,10 +121,8 @@ export function checkSchedulerRunning(rootPath: string = ROOT): string | boolean
       return "unknown";
     }
     if (res.status === 0) {
-      // We acquired the lock successfully, which means scheduler was NOT holding it!
       return false;
     } else if (res.status === 75) {
-      // Lock is held by active scheduler
       return true;
     } else {
       return "unknown";
@@ -102,7 +172,6 @@ export function classifyCycle(c: any, reportData?: any): { isClean: boolean; isR
     };
   }
 
-  // Inspect report data or cycle record for execution AND verification proof
   const repairExecuted = c.repairExecuted === true || c.repaired === true || disposition === "repaired" || c.repairApplied === true || (reportData?.output?.repair && reportData.output.repair !== null);
 
   const verifiedEvidence = c.verified === true || reportData?.output?.verification?.localStatus === "succeeded" || (reportData?.output?.overview?.locallyVerified !== undefined && reportData.output.overview.locallyVerified > 0);
@@ -113,7 +182,6 @@ export function classifyCycle(c: any, reportData?: any): { isClean: boolean; isR
   const isVerifiedRepair = isRepair && verifiedEvidence;
   const isUnverifiedRepair = isRepair && !verifiedEvidence;
 
-  // Clean classification based on actual cycle records / dispositions
   const isClean = disposition === "clean-worktree-removed" || disposition === "clean" || disposition === "no_repair_required" || c.clean === true;
 
   const rawRepairsCount = c.repairsCount ?? reportData?.output?.overview?.repairsGenerated ?? (isRepair ? 1 : 0);
@@ -130,7 +198,7 @@ export function classifyCycle(c: any, reportData?: any): { isClean: boolean; isR
   };
 }
 
-// 4. REPORT AND METRIC ACCURACY HELPERS (Newest linked report selection & SonarQube validation)
+// 4. REPORT AND METRIC ACCURACY HELPERS
 export function getLatestSessionAndCycles() {
   if (!fs.existsSync(SESSIONS_PATH)) {
     return { latestSession: null, cycles: [], sessionDir: null };
@@ -159,7 +227,6 @@ export function getLatestSonarQubeStatus(cycles: any[], reportsPath: string = RE
     return "Unknown";
   }
 
-  // Collect runIds and report paths linked to cycles in chronological order, or find the newest linked report
   const linkedReports: { filePath: string; mtimeMs: number; reportData: any }[] = [];
 
   if (fs.existsSync(reportsPath)) {
@@ -188,10 +255,9 @@ export function getLatestSonarQubeStatus(cycles: any[], reportsPath: string = RE
   }
 
   if (linkedReports.length > 0) {
-    // Sort by newest mtimeMs or file timestamp so the newest linked report wins
     linkedReports.sort((a, b) => b.mtimeMs - a.mtimeMs);
     const newest = linkedReports[0].reportData;
-    return newest.output?.verification?.sonarStatus || newest.output?.scout?.qualityGate || newest.sonarQubeStatus || newest.qualityGate || newest.sonarQube || "Unknown";
+    return newest.output?.verification?.sonarStatus || newest.output?.scout?.originalQualityGate || newest.output?.scout?.qualityGate || newest.sonarQubeStatus || newest.qualityGate || newest.sonarQube || "Unknown";
   }
 
   return "Unknown";
@@ -353,23 +419,564 @@ app.get("/api/runs/:runId", async (req: Request, res: Response) => {
   }
 });
 
+app.get("/api/evidence", (req: Request, res: Response) => {
+  try {
+    if (!fs.existsSync(REPORTS_PATH)) {
+      return res.json([]);
+    }
+
+    const prefixes = [
+      "nightguard-",
+      "scout-",
+      "surgeon-",
+      "guardian-",
+      "morning-",
+      "quality-repair-"
+    ];
+
+    const files = fs.readdirSync(REPORTS_PATH)
+      .filter(file => file.endsWith(".json") && prefixes.some(prefix => file.startsWith(prefix)));
+
+    const evidence = [];
+
+    for (const file of files) {
+      try {
+        const filePath = path.join(REPORTS_PATH, file);
+        const stat = fs.statSync(filePath);
+        if (!stat.isFile()) continue;
+
+        const record = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        const prefix = prefixes.find(value => file.startsWith(value)) || "report";
+        const inferredAgent = prefix.replace(/-$/, "");
+        const agent = String(record.agent || inferredAgent);
+        const status = String(record.status || record.output?.status || "recorded");
+
+        let kind = "report";
+        if (prefix === "surgeon-" || prefix === "quality-repair-") kind = "diff";
+        else if (prefix === "scout-") kind = "scout";
+        else if (prefix === "guardian-") kind = "guardian";
+
+        const createdAt =
+          record.generatedAt ||
+          record.completedAt ||
+          record.endedAt ||
+          record.startedAt ||
+          stat.mtime.toISOString();
+
+        evidence.push({
+          id: file,
+          title: `${agent} · ${status.replace(/[_-]+/g, " ")}`,
+          kind,
+          createdAt: String(createdAt),
+          agent,
+          sha256: record.diffSha256 || null,
+          url: null
+        });
+      } catch (e) {
+        // Ignore malformed individual evidence files.
+      }
+    }
+
+    evidence.sort((a, b) =>
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+    res.json(evidence);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Morning Report API
+app.get("/api/morning-report", (req: Request, res: Response) => {
+  try {
+    const filePath = path.join(
+      REPORTS_PATH,
+      "morning-2026-12-18T14-21-12-520Z.json",
+    );
+
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return res.status(404).json({ error: "Morning report not found" });
+    }
+
+    const report = JSON.parse(fs.readFileSync(filePath, "utf8"));
+
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(report);
+  } catch (err) {
+    console.error("Could not load Morning Report:", err);
+    return res.status(500).json({ error: "Could not load Morning Report" });
+  }
+});
+
 app.get("/api/reports", (req: Request, res: Response) => {
   try {
     if (!fs.existsSync(REPORTS_PATH)) {
       return res.json([]);
     }
+
     const files = fs.readdirSync(REPORTS_PATH);
-    const reportFiles = files.filter(f => f.startsWith("nightguard-") && f.endsWith(".json"));
+    const reportFiles = files.filter(
+      (f) => f.startsWith("nightguard-") && f.endsWith(".json"),
+    );
+
     const reports = [];
+
     for (const file of reportFiles) {
       try {
-        const content = fs.readFileSync(path.join(REPORTS_PATH, file), "utf8");
-        reports.push(JSON.parse(content));
-      } catch (e) {}
+        const content = fs.readFileSync(
+          path.join(REPORTS_PATH, file),
+          "utf8",
+        );
+
+        const report = JSON.parse(content);
+
+        reports.push({
+          ...report,
+          cycleRunId: file.replace(/\.json$/, ""),
+        });
+      } catch (error) {
+        console.error(`Could not read report ${file}:`, error);
+      }
     }
+
     res.json(reports);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+// Read-only SonarCloud status for the explicitly verified dashboard project.
+app.get("/api/sonar/status", async (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+
+  const config = readDashboardConfig();
+
+  if (!config) {
+    return res.status(400).json({
+      error: "Save a repository configuration first."
+    });
+  }
+
+  if (!config.analysisEnabled || !config.confirmedForAnalysis) {
+    return res.status(403).json({
+      error: "Enable analysis and verify GitHub repository access first."
+    });
+  }
+
+  try {
+    const result = await getDashboardSonarStatus(config);
+    return res.json(result);
+  } catch (error) {
+    console.error("Dashboard SonarCloud request failed:", error);
+
+    return res.status(502).json({
+      error: error instanceof Error
+        ? error.message
+        : "Could not retrieve SonarCloud results."
+    });
+  }
+});
+app.use(
+  "/api/scheduler",
+  createSchedulerControlRouter({
+    rootPath: ROOT,
+    readConfig: readDashboardConfig,
+    isAllowedOrigin: isAllowedDashboardOrigin
+  })
+);
+// GitHub App connection status.
+app.get("/api/github/status", (req: Request, res: Response) => {
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+
+  const auth = readGitHubAuth();
+
+  return res.json({
+    connected: Boolean(auth),
+    account: auth?.account || null,
+    connectedAt: auth?.connectedAt || null
+  });
+});
+
+// Persistent local dashboard configuration. Secrets and GitHub tokens are never stored here.
+const DASHBOARD_CONFIG_PATH = path.join(OMEGA_STORE_PATH, "dashboard-config.json");
+
+type DashboardConfig = {
+  repository: string;
+  branch: string;
+  projectFolder: string;
+  analysisEnabled: boolean;
+  repairEnabled: boolean;
+  publishingEnabled: false;
+  confirmedForAnalysis: boolean;
+  updatedAt: string;
+};
+
+function isAllowedDashboardOrigin(req: Request): boolean {
+  const origin = req.get("origin");
+  if (!origin) return true;
+
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "http:" &&
+      ["localhost", "127.0.0.1"].includes(parsed.hostname) &&
+      parsed.port === "3000";
+  } catch {
+    return false;
+  }
+}
+
+function readDashboardConfig(): DashboardConfig | null {
+  try {
+    if (!fs.existsSync(DASHBOARD_CONFIG_PATH)) return null;
+    const parsed = JSON.parse(fs.readFileSync(DASHBOARD_CONFIG_PATH, "utf8"));
+    if (
+      typeof parsed.repository !== "string" ||
+      typeof parsed.branch !== "string" ||
+      typeof parsed.projectFolder !== "string"
+    ) return null;
+    return parsed as DashboardConfig;
+  } catch {
+    return null;
+  }
+}
+// Read-only SonarQube Cloud results for the verified dashboard repository.
+app.use(
+  "/api/sonar",
+  createSonarDashboardRouter({
+    readConfig: readDashboardConfig,
+    isAllowedOrigin: isAllowedDashboardOrigin
+  })
+);
+
+app.get("/api/config", (req: Request, res: Response) => {
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+  return res.json(readDashboardConfig());
+});
+
+app.post("/api/config", async (req: Request, res: Response) => {
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+
+  try {
+    const body = req.body ?? {};
+    const repository = typeof body.repository === "string"
+      ? body.repository.trim()
+      : "";
+    const branch = typeof body.branch === "string"
+      ? body.branch.trim()
+      : "";
+    const projectFolder = typeof body.projectFolder === "string"
+      ? body.projectFolder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+      : "";
+
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+      return res.status(400).json({ error: "Choose a valid owner/repository." });
+    }
+
+    if (
+      !branch ||
+      branch.startsWith("-") ||
+      branch.includes("..") ||
+      branch.includes("//") ||
+      /[\s~^:?*[\]\\]/.test(branch) ||
+      branch.endsWith("/") ||
+      branch.endsWith(".")
+    ) {
+      return res.status(400).json({ error: "Enter a valid Git branch name." });
+    }
+
+    const folderParts = projectFolder.split("/");
+    if (
+      !projectFolder ||
+      projectFolder.startsWith(".") ||
+      folderParts.some((part: string) =>
+        !part || part === "." || part === ".." || part.startsWith(".")
+      ) ||
+      projectFolder.includes("\\")
+    ) {
+      return res.status(400).json({ error: "Enter a safe project folder path relative to the repository root." });
+    }
+
+    if (
+      typeof body.analysisEnabled !== "boolean" ||
+      typeof body.repairEnabled !== "boolean"
+    ) {
+      return res.status(400).json({ error: "Analysis and repair permissions must be explicitly selected." });
+    }
+
+    const auth = readGitHubAuth();
+
+    if (!auth) {
+      return res.status(401).json({
+        error: "Connect your GitHub account before saving repository settings."
+      });
+    }
+
+    const repositories = await listInstallationRepositories(
+      auth.installationId
+    );
+
+    const selectedRepo = repositories.find(
+      repo => repo.nameWithOwner.toLowerCase() === repository.toLowerCase()
+    );
+
+    if (!selectedRepo) {
+      return res.status(403).json({
+        error: "The selected repository is not available to the authenticated GitHub account."
+      });
+    }
+
+    const config: DashboardConfig = {
+      repository: selectedRepo.nameWithOwner,
+      branch,
+      projectFolder,
+      analysisEnabled: body.analysisEnabled,
+      repairEnabled: body.repairEnabled,
+      publishingEnabled: false,
+      confirmedForAnalysis: false,
+      updatedAt: new Date().toISOString()
+    };
+
+    fs.mkdirSync(OMEGA_STORE_PATH, { recursive: true, mode: 0o700 });
+    fs.chmodSync(OMEGA_STORE_PATH, 0o700);
+
+    const temporaryPath =
+      `${DASHBOARD_CONFIG_PATH}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+
+    fs.writeFileSync(temporaryPath, JSON.stringify(config, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx"
+    });
+
+    fs.renameSync(temporaryPath, DASHBOARD_CONFIG_PATH);
+    fs.chmodSync(DASHBOARD_CONFIG_PATH, 0o600);
+
+    return res.json({ saved: true, config });
+  } catch (error: any) {
+    console.error("Could not save dashboard configuration:", error);
+    return res.status(500).json({
+      error: "Could not save configuration. Check GitHub App access and dashboard server logs."
+    });
+  }
+});
+
+// Verify read-only access to the selected project folder.
+app.get("/api/github/verify", async (req: Request, res: Response) => {
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+
+  const auth = readGitHubAuth();
+  const config = readDashboardConfig();
+
+  if (!auth || !config) {
+    return res.status(400).json({
+      accessible: false,
+      error: "Connect GitHub and save a repository configuration first."
+    });
+  }
+
+  const [owner, repo] = config.repository.split("/");
+
+  if (!owner || !repo) {
+    return res.status(400).json({
+      accessible: false,
+      error: "Invalid repository configuration."
+    });
+  }
+
+  try {
+    const result = await verifyInstallationContentsAccess(
+      auth.installationId,
+      owner,
+      repo,
+      config.projectFolder,
+      config.branch
+    );
+
+    // Only mark the repository as confirmed after GitHub access succeeds.
+    if (result.accessible) {
+      const updatedConfig: DashboardConfig = {
+        ...config,
+        confirmedForAnalysis: true,
+        updatedAt: new Date().toISOString()
+      };
+
+      fs.mkdirSync(OMEGA_STORE_PATH, {
+        recursive: true,
+        mode: 0o700
+      });
+
+      const temporaryPath =
+        `${DASHBOARD_CONFIG_PATH}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+
+      fs.writeFileSync(
+        temporaryPath,
+        JSON.stringify(updatedConfig, null, 2),
+        {
+          encoding: "utf8",
+          mode: 0o600,
+          flag: "wx"
+        }
+      );
+
+      fs.renameSync(temporaryPath, DASHBOARD_CONFIG_PATH);
+      fs.chmodSync(DASHBOARD_CONFIG_PATH, 0o600);
+    }
+
+    return res.json(result);
+  } catch (error) {
+    console.error("GitHub contents access verification failed:", error);
+
+    return res.status(502).json({
+      accessible: false,
+      error: "GitHub App could not read the selected project folder. Check App Contents permission and repository installation."
+    });
+  }
+});
+
+// Begin GitHub OAuth authorization.
+app.get("/api/github/authorize", (req: Request, res: Response) => {
+  try {
+    const config = getGitHubAppConfig();
+    const state = randomBytes(32).toString("hex");
+
+    pendingGitHubStates.set(state, Date.now() + 5 * 60 * 1000);
+
+    for (const [key, expiry] of pendingGitHubStates) {
+      if (expiry < Date.now()) pendingGitHubStates.delete(key);
+    }
+
+    res.setHeader(
+      "Set-Cookie",
+      `ng_github_oauth_state=${state}; HttpOnly; SameSite=Lax; Path=/api/github; Max-Age=300`
+    );
+
+    const authorizeUrl = new URL(
+      "https://github.com/login/oauth/authorize"
+    );
+
+    authorizeUrl.searchParams.set("client_id", config.clientId);
+    authorizeUrl.searchParams.set("redirect_uri", config.callbackUrl);
+    authorizeUrl.searchParams.set("state", state);
+    authorizeUrl.searchParams.set("allow_signup", "false");
+
+    return res.redirect(authorizeUrl.toString());
+  } catch (error) {
+    console.error("GitHub authorization setup failed:", error);
+    return res.status(503).send(
+      "GitHub App is not configured. Check the local credential setup."
+    );
+  }
+});
+
+// GitHub OAuth callback.
+app.get("/api/github/callback", async (req: Request, res: Response) => {
+  clearOAuthStateCookie(res);
+
+  const code = typeof req.query.code === "string"
+    ? req.query.code
+    : "";
+
+  const state = typeof req.query.state === "string"
+    ? req.query.state
+    : "";
+
+  const cookieState = getOAuthStateCookie(req);
+
+  if (
+    !code ||
+    !state ||
+    !cookieState ||
+    state.length !== cookieState.length ||
+    !timingSafeEqual(Buffer.from(state), Buffer.from(cookieState)) ||
+    !pendingGitHubStates.has(state) ||
+    (pendingGitHubStates.get(state) || 0) < Date.now()
+  ) {
+    pendingGitHubStates.delete(state);
+    return res.status(400).send(
+      "GitHub authorization failed: invalid or expired state. Please try again."
+    );
+  }
+
+  pendingGitHubStates.delete(state);
+
+  try {
+    const accessToken = await exchangeGitHubCode(code);
+    const user = await getGitHubUser(accessToken);
+    const installationId = await findAccountInstallation(user.login);
+
+    saveGitHubAuth({
+      account: user.login,
+      accountId: user.id,
+      installationId,
+      connectedAt: new Date().toISOString()
+    });
+
+    return res.redirect("http://127.0.0.1:3000/?github=connected");
+  } catch (error) {
+    console.error("GitHub callback failed:", error);
+    return res.status(403).send(
+      "GitHub authorization could not be completed. Confirm that NightGuard AI is installed on your account and try again."
+    );
+  }
+});
+
+// Disconnect the GitHub account from this local dashboard.
+app.post("/api/github/disconnect", (req: Request, res: Response) => {
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+
+  try {
+    if (fs.existsSync(GITHUB_AUTH_PATH)) {
+      fs.unlinkSync(GITHUB_AUTH_PATH);
+    }
+
+    return res.json({ disconnected: true });
+  } catch {
+    return res.status(500).json({
+      error: "Could not disconnect the GitHub account."
+    });
+  }
+});
+
+// List repositories available to the installed GitHub App.
+app.get("/api/github/repositories", async (req: Request, res: Response) => {
+  if (!isAllowedDashboardOrigin(req)) {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+
+  try {
+    const auth = readGitHubAuth();
+
+    if (!auth) {
+      return res.status(401).json({
+        error: "Connect your GitHub account first."
+      });
+    }
+
+    const repositories = await listInstallationRepositories(
+      auth.installationId
+    );
+
+    return res.json(repositories);
+  } catch (error) {
+    console.error("GitHub repository discovery failed:", error);
+
+    return res.status(503).json({
+      error: "Could not retrieve repositories from the GitHub App installation."
+    });
   }
 });
 

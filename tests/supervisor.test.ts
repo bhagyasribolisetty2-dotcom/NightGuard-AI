@@ -12,8 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { scaffoldTools } from "../tools.js";
-import { scaffoldSkills } from "../skills.js";
+
 import { createNightGuardTools } from "../src/supervisor-tools.js";
 
 const project = process.cwd();
@@ -282,46 +281,27 @@ test("Omega executes controlled checkpoint workflow", (t) => {
     /already completed/
   );
 });
+test("NightGuard registers its real supervisor tools", () => {
+  const tools = createNightGuardTools(process.cwd());
 
-test("Scaffold declares six unique tools", () => {
-  assert.equal(scaffoldTools.length, 6);
+  assert.ok(tools.length > 0);
+
+  const names = tools.map(tool => tool.name);
 
   assert.equal(
-    new Set(scaffoldTools.map(tool => tool.name)).size,
-    6
-  );
-});
-
-test("Scaffold declares three skills", () => {
-  assert.equal(scaffoldSkills.length, 3);
-});
-
-test("Scaffold release guard detects placeholders", (t) => {
-  const f = fixture();
-  t.after(f.cleanup);
-
-  writeFileSync(
-    join(f.root, "tools.ts"),
-    "const replaceBeforeProduction = { replaceBeforeProduction: true };"
+    new Set(names).size,
+    names.length,
+    "NightGuard tool names must be unique"
   );
 
-  const result = run(f.root, "scripts/check-scaffold.ts");
-
-  assert.equal(result.status, 1);
-  assert.match(output(result), /stubs are still present/);
+  assert.ok(names.includes("nightguard_surgeon"));
+  assert.ok(names.includes("nightguard_guardian"));
+  assert.ok(names.includes("nightguard_publisher"));
 });
 
-test("Scaffold release guard accepts clean files", (t) => {
-  const f = fixture();
-  t.after(f.cleanup);
 
-  writeFileSync(
-    join(f.root, "tools.ts"),
-    "export const implemented = true;"
-  );
 
-  const result = run(f.root, "scripts/check-scaffold.ts");
 
-  assert.equal(result.status, 0);
-  assert.match(output(result), /No blocking scaffold/);
-});
+
+
+

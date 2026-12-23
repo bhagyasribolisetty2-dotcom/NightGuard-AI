@@ -64,7 +64,19 @@ export function createNightGuardTools(workspace: string) {
           throw new Error("Missing Scout evidence");
         }
 
-        const decision = decideNextAction(scout);
+        if (process.env.NIGHTGUARD_REPAIR_ENABLED !== "true") {
+  const decision = {
+    action: "skip" as const,
+    status: "repair_disabled",
+    reason: "Repairs are disabled in the website configuration. No repository files were modified."
+  };
+
+  console.log("[SURGEON] Skipped: repairs disabled by website configuration.");
+
+  return toJson({ scout, decision });
+}
+
+const decision = decideNextAction(scout);
 
         if (decision.action === "skip") {
           console.log("[SURGEON] Skipped:", decision.reason);
@@ -144,15 +156,24 @@ export function createNightGuardTools(workspace: string) {
         const scout = input.scout as unknown as ScoutReport;
         const repair = input.repair as unknown as SurgeonReport;
 
-        if (!repair && scout && Array.isArray(scout.repairTasks)) {
-          const decision = decideNextAction(scout);
+        const decision = input.decision as
+  | {
+      action?: string;
+      status?: string;
+      reason?: string;
+    }
+  | undefined;
 
-          if (decision.action === "skip") {
-            console.log("[GUARDIAN] Skipped: no repair generated");
+if (
+  !repair &&
+  scout &&
+  Array.isArray(scout.repairTasks) &&
+  decision?.action === "skip"
+) {
+  console.log("[GUARDIAN] Skipped:", decision.reason);
 
-            return toJson({ scout, decision });
-          }
-        }
+  return toJson({ scout, decision });
+}
 
         if (!scout || !repair || repair.workspace !== workspace) {
           throw new Error("Invalid repair evidence");
@@ -315,14 +336,25 @@ export function createNightGuardTools(workspace: string) {
           input.verification as unknown as GuardianReport;
 
         if (
-          scout &&
-          !repair &&
-          !verification &&
-          Array.isArray(scout.repairTasks)
-        ) {
-          const decision = decideNextAction(scout);
+  scout &&
+  !repair &&
+  !verification &&
+  Array.isArray(scout.repairTasks)
+) {
+  const existingDecision = input.decision as
+    | {
+        action?: string;
+        status?: string;
+        reason?: string;
+      }
+    | undefined;
 
-          if (decision.action === "skip") {
+  const decision =
+    existingDecision?.action === "skip"
+      ? existingDecision
+      : decideNextAction(scout);
+
+  if (decision.action === "skip") {
             return toJson({
               agent: "Reporter",
               version: "1.1",

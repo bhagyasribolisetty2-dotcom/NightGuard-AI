@@ -20,6 +20,37 @@ export async function runSurgeon(
 ) {
   const root = await realpath(workspace);
 
+  const configuredFolder =
+    process.env.NIGHTGUARD_PROJECT_FOLDER?.trim();
+
+  let projectRoot = root;
+  let projectFolder: string | undefined;
+
+  if (configuredFolder) {
+    projectFolder = configuredFolder.replace(/\\/g, "/");
+
+    if (
+      projectFolder.startsWith("/") ||
+      projectFolder.split("/").some(
+        part => !part || part === "." || part === ".."
+      )
+    ) {
+      throw new Error("Unsafe project folder configuration");
+    }
+
+    projectRoot = await realpath(join(root, projectFolder));
+    const folderRelative = relative(root, projectRoot);
+
+    if (
+      !folderRelative ||
+      folderRelative.startsWith("..") ||
+      isAbsolute(folderRelative) ||
+      !(await lstat(projectRoot)).isDirectory()
+    ) {
+      throw new Error("Project folder must be a directory inside the workspace");
+    }
+  }
+
   const git = async (...args: string[]) => {
     const result = await execute("git", args, {
       cwd: root,
@@ -55,19 +86,27 @@ export async function runSurgeon(
     task.rule !== "typescript:S7737" ||
     !Number.isInteger(task.line) ||
     task.line < 1 ||
-    !/^src\/[a-zA-Z0-9_/-]+\.ts$/.test(task.file) ||
-    isAbsolute(task.file)
+    !/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.ts$/.test(task.file) ||
+    isAbsolute(task.file) ||
+    task.file.split("/").some(part => part === "." || part === "..")
   ) {
     throw new Error("Unsupported repair task");
+  }
+
+  if (projectFolder && !task.file.startsWith(`${projectFolder}/`)) {
+    throw new Error("Repair target is outside the selected project folder");
   }
 
   const target = join(root, task.file);
   const resolved = await realpath(target);
   const rel = relative(root, resolved);
+  const projectRelative = relative(projectRoot, resolved);
 
   if (
     rel.startsWith("..") ||
     isAbsolute(rel) ||
+    projectRelative.startsWith("..") ||
+    isAbsolute(projectRelative) ||
     resolved !== target ||
     !(await lstat(target)).isFile()
   ) {
